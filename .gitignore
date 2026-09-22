@@ -1,0 +1,12 @@
+# Build output and local tooling
+**/target/
+.idea/
+*.iml
+.classpath
+.project
+.settings/
+.vscode/
+.DS_Store
+*.log
+.env
+.durque/
