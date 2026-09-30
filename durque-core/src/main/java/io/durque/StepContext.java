@@ -21,4 +21,11 @@ public record StepContext(
         outputs = Map.copyOf(outputs);
         Objects.requireNonNull(checkpointer);
     }
+
+    /**
+     * Stable across retries, worker replacements and hedges. Use with external idempotent services.
+     */
+    public String idempotencyKey() {
+        return runId + ":" + step + (compensating ? ":undo" : ":do");
+    }
 }
