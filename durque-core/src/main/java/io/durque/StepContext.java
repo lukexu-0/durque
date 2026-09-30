@@ -28,4 +28,13 @@ public record StepContext(
     public String idempotencyKey() {
         return runId + ":" + step + (compensating ? ":undo" : ":do");
     }
+
+    /** Each distinct progress token commits its write once; use monotonically advancing tokens. */
+    public void save(String progress, SqlEffect effect) throws SQLException {
+        checkpointer.save(Objects.requireNonNull(progress), Objects.requireNonNull(effect));
+    }
+
+    public void save(String progress) throws SQLException {
+        save(progress, SqlEffect.NONE);
+    }
 }
