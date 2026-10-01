@@ -4,6 +4,14 @@ package io.durque.internal;
 public final class Text {
     private Text() {}
 
+    public static void identifier(String value, String field) {
+        validate(value, field);
+        if (value.isBlank() || value.length() > 128) {
+            throw new IllegalArgumentException(
+                    field + " must be nonblank and at most 128 characters");
+        }
+    }
+
     public static void validate(String value, String field) {
         if (value == null) {
             throw new IllegalArgumentException(field + " must not be null");
