@@ -1,0 +1,18 @@
+package io.durque;
+
+import io.durque.internal.Text;
+import java.util.Objects;
+
+/** Output, optional branch label, and a database write deferred until the fenced winner commits. */
+public record StepResult(String output, String route, SqlEffect effect) {
+    public StepResult {
+        Text.validate(output, "output");
+        Objects.requireNonNull(effect, "effect");
+        if (route != null) {
+            Text.validate(route, "route");
+            if (route.isBlank()) {
+                throw new IllegalArgumentException("route must be nonblank");
+            }
+        }
+    }
+}
