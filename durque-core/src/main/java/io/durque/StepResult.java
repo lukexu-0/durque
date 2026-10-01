@@ -15,4 +15,8 @@ public record StepResult(String output, String route, SqlEffect effect) {
             }
         }
     }
+
+    public static StepResult complete(String output) {
+        return new StepResult(output, null, SqlEffect.NONE);
+    }
 }
