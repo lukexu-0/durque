@@ -19,4 +19,12 @@ public record StepResult(String output, String route, SqlEffect effect) {
     public static StepResult complete(String output) {
         return new StepResult(output, null, SqlEffect.NONE);
     }
+
+    public static StepResult routed(String route, String output) {
+        return new StepResult(output, Objects.requireNonNull(route), SqlEffect.NONE);
+    }
+
+    public StepResult withEffect(SqlEffect write) {
+        return new StepResult(output, route, write);
+    }
 }
