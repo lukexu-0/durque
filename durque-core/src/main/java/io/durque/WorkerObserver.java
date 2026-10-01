@@ -8,4 +8,12 @@ public interface WorkerObserver {
 
     default void starting(
             String workflow, String step, boolean speculative, boolean compensation) {}
+
+    default void attempt(
+            String workflow,
+            String step,
+            boolean speculative,
+            boolean compensation,
+            Duration elapsed,
+            String outcome) {}
 }
