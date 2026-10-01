@@ -16,4 +16,8 @@ public interface WorkerObserver {
             boolean compensation,
             Duration elapsed,
             String outcome) {}
+
+    default void concurrency(int limit, int active) {}
+
+    default void unavailable(Throwable failure) {}
 }
