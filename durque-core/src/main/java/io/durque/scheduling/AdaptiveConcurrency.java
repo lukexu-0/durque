@@ -19,6 +19,21 @@ public final class AdaptiveConcurrency {
     private double slowRate;
     private int headroom;
 
+    public AdaptiveConcurrency(int min, int max, Duration targetLatency) {
+        if (min < 1 || max < min) {
+            throw new IllegalArgumentException("Require 1 <= min <= max");
+        }
+        if (targetLatency == null || !targetLatency.isPositive()) {
+            throw new IllegalArgumentException("Target latency must be positive");
+        }
+        this.min = min;
+        this.max = max;
+        this.limit = min;
+        double target = seconds(targetLatency);
+        fastSeconds = target * 0.9;
+        slowSeconds = target * 1.1;
+    }
+
     public int limit() {
         return limit;
     }
