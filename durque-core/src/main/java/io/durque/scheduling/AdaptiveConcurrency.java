@@ -23,9 +23,22 @@ public final class AdaptiveConcurrency {
         return limit;
     }
 
+    /** An unhealthy downstream permits only the configured minimum. Recovery starts there. */
+    public synchronized void healthy(boolean healthy) {
+        if (this.healthy != healthy) {
+            this.healthy = healthy;
+            limit = min;
+            resetSignals();
+        }
+    }
+
     private void resetSignals() {
         errorRate = 0;
         slowRate = 0;
         headroom = 0;
+    }
+
+    private static double seconds(Duration duration) {
+        return duration.getSeconds() + duration.getNano() * 1e-9;
     }
 }
