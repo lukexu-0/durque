@@ -57,4 +57,21 @@ public final class TimingWheel<K> {
         int level = (Long.SIZE - 1 - Long.numberOfLeadingZeros(cursor ^ tick)) / BITS;
         return level * SLOTS + (int) ((tick >>> (level * BITS)) & MASK);
     }
+
+    // Intrusive links allow cancellation without scanning a slot or retaining stale entries.
+    private static final class Timer<K> {
+        final K key;
+        final Instant deadline;
+        final long tick;
+        final long sequence;
+        Timer<K> previous;
+        Timer<K> next;
+
+        Timer(K key, Instant deadline, long tick, long sequence) {
+            this.key = key;
+            this.deadline = deadline;
+            this.tick = tick;
+            this.sequence = sequence;
+        }
+    }
 }
