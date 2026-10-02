@@ -38,6 +38,34 @@ public final class AdaptiveConcurrency {
         return limit;
     }
 
+    /** Record one completed attempt, including failed attempts. */
+    public synchronized void record(Duration elapsed, boolean success) {
+        if (elapsed == null || elapsed.isNegative()) {
+            throw new IllegalArgumentException("Elapsed time must be non-negative");
+        }
+        if (!healthy || min == max) {
+            return;
+        }
+
+        // Smooth the fraction of slow attempts, not their duration: a single outlier has
+        // bounded influence. Completion-based sampling also works for sparse traffic.
+        double latency = seconds(elapsed);
+        errorRate += SAMPLE_WEIGHT * ((success ? 0 : 1) - errorRate);
+        slowRate += SAMPLE_WEIGHT * ((latency > slowSeconds ? 1 : 0) - slowRate);
+        if (errorRate > 0.25 || slowRate > 0.40) {
+            limit = Math.max(min, limit / 2);
+            resetSignals();
+        } else if (errorRate < 0.05 && slowRate < 0.10 && latency < fastSeconds && limit < max) {
+            // Probe after roughly one batch of fast completions, bounded at both extremes.
+            if (++headroom >= Math.clamp(limit, 2, 8)) {
+                limit++;
+                headroom = 0;
+            }
+        } else {
+            headroom = 0;
+        }
+    }
+
     /** An unhealthy downstream permits only the configured minimum. Recovery starts there. */
     public synchronized void healthy(boolean healthy) {
         if (this.healthy != healthy) {
