@@ -18,4 +18,14 @@ public final class AdaptiveConcurrency {
     private double errorRate;
     private double slowRate;
     private int headroom;
+
+    public int limit() {
+        return limit;
+    }
+
+    private void resetSignals() {
+        errorRate = 0;
+        slowRate = 0;
+        headroom = 0;
+    }
 }
