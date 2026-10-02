@@ -40,4 +40,14 @@ public final class TimingWheel<K> {
         this.start = start;
         this.tickNanos = TimeUnit.NANOSECONDS.convert(tick);
     }
+
+    public synchronized int size() {
+        return scheduled.size();
+    }
+
+    private long tickOf(Instant instant) {
+        // Saturation beyond the nanosecond range only coalesces distant buckets. The original
+        // Instant remains authoritative even if multiple centuries share the last tick.
+        return TimeUnit.NANOSECONDS.convert(Duration.between(start, instant)) / tickNanos;
+    }
 }
