@@ -1,0 +1,43 @@
+package io.durque.scheduling;
+
+import java.time.Duration;
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.Comparator;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.NavigableSet;
+import java.util.TreeSet;
+import java.util.concurrent.TimeUnit;
+
+/**
+ * Thread-safe keyed timers. Ticks control bucketing, not precision: the current tick is ordered by
+ * exact deadline. No clock or background thread is required.
+ */
+public final class TimingWheel<K> {
+    private static final int BITS = 6;
+    private static final int SLOTS = 1 << BITS;
+    private static final int MASK = SLOTS - 1;
+    private static final int LEVELS = (Long.SIZE + BITS - 1) / BITS;
+
+    private final Instant start;
+    private final long tickNanos;
+    private final Map<K, Timer<K>> scheduled = new HashMap<>();
+    private final List<Timer<K>> heads = new ArrayList<>(Collections.nCopies(LEVELS * SLOTS, null));
+    private final NavigableSet<Timer<K>> current =
+            new TreeSet<>(
+                    Comparator.comparing((Timer<K> timer) -> timer.deadline)
+                            .thenComparingLong(timer -> timer.sequence));
+    private long cursor;
+    private long sequence;
+
+    public TimingWheel(Duration tick, Instant start) {
+        if (tick == null || !tick.isPositive() || start == null) {
+            throw new IllegalArgumentException("A positive tick and start instant are required");
+        }
+        this.start = start;
+        this.tickNanos = TimeUnit.NANOSECONDS.convert(tick);
+    }
+}
