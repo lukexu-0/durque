@@ -22,4 +22,9 @@ public record WorkerConfig(
                     "lease must be >=90ms; pollInterval and targetLatency >=1ms");
         }
     }
+
+    public static WorkerConfig defaults(String id) {
+        return new WorkerConfig(
+                id, 2, 32, Duration.ofSeconds(30), Duration.ofMillis(200), Duration.ofMillis(500));
+    }
 }
