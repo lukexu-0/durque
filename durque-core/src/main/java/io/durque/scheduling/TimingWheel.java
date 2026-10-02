@@ -58,6 +58,17 @@ public final class TimingWheel<K> {
         return level * SLOTS + (int) ((tick >>> (level * BITS)) & MASK);
     }
 
+    private void place(Timer<K> timer) {
+        if (timer.tick <= cursor) {
+            current.add(timer);
+            return;
+        }
+        timer.next = heads.set(slot(timer.tick), timer);
+        if (timer.next != null) {
+            timer.next.previous = timer;
+        }
+    }
+
     // Intrusive links allow cancellation without scanning a slot or retaining stale entries.
     private static final class Timer<K> {
         final K key;
