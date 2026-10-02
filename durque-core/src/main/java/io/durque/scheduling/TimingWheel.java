@@ -50,4 +50,11 @@ public final class TimingWheel<K> {
         // Instant remains authoritative even if multiple centuries share the last tick.
         return TimeUnit.NANOSECONDS.convert(Duration.between(start, instant)) / tickNanos;
     }
+
+    // Each level represents one base-64 digit. The highest differing digit is strictly ahead
+    // of the cursor, and stays the same until that slot is crossed.
+    private int slot(long tick) {
+        int level = (Long.SIZE - 1 - Long.numberOfLeadingZeros(cursor ^ tick)) / BITS;
+        return level * SLOTS + (int) ((tick >>> (level * BITS)) & MASK);
+    }
 }
