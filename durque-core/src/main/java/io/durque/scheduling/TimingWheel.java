@@ -54,6 +54,18 @@ public final class TimingWheel<K> {
         place(timer);
     }
 
+    public synchronized boolean cancel(K key) {
+        if (key == null) {
+            throw new IllegalArgumentException("A key is required");
+        }
+        Timer<K> timer = scheduled.remove(key);
+        if (timer == null) {
+            return false;
+        }
+        unlink(timer);
+        return true;
+    }
+
     public synchronized int size() {
         return scheduled.size();
     }
