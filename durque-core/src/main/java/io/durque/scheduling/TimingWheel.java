@@ -69,6 +69,21 @@ public final class TimingWheel<K> {
         }
     }
 
+    private void unlink(Timer<K> timer) {
+        if (timer.tick <= cursor) {
+            current.remove(timer);
+            return;
+        }
+        if (timer.previous == null) {
+            heads.set(slot(timer.tick), timer.next);
+        } else {
+            timer.previous.next = timer.next;
+        }
+        if (timer.next != null) {
+            timer.next.previous = timer.previous;
+        }
+    }
+
     // Intrusive links allow cancellation without scanning a slot or retaining stale entries.
     private static final class Timer<K> {
         final K key;
