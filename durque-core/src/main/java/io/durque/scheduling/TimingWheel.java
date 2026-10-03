@@ -41,6 +41,19 @@ public final class TimingWheel<K> {
         this.tickNanos = TimeUnit.NANOSECONDS.convert(tick);
     }
 
+    /** Replaces the key's previous deadline, including its position among equal deadlines. */
+    public synchronized void schedule(K key, Instant deadline) {
+        if (key == null || deadline == null) {
+            throw new IllegalArgumentException("A key and deadline are required");
+        }
+        Timer<K> timer = new Timer<>(key, deadline, tickOf(deadline), sequence++);
+        Timer<K> previous = scheduled.put(key, timer);
+        if (previous != null) {
+            unlink(previous);
+        }
+        place(timer);
+    }
+
     public synchronized int size() {
         return scheduled.size();
     }
