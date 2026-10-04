@@ -66,6 +66,36 @@ public final class TimingWheel<K> {
         return true;
     }
 
+    /** Returns and removes deadlines at or before now, in deadline then scheduling order. */
+    public synchronized List<K> advance(Instant now) {
+        if (now == null) {
+            throw new IllegalArgumentException("An instant is required");
+        }
+        long target = tickOf(now);
+        if (target > cursor) {
+            long previous = cursor;
+            cursor = target;
+            if (!scheduled.isEmpty()) {
+                cascade(previous, target);
+            }
+        }
+        // A clock rollback never rewinds the wheel, but still bounds what can be emitted.
+        if (current.isEmpty() || current.first().deadline.isAfter(now)) {
+            return List.of();
+        }
+        List<K> due = new ArrayList<>();
+        for (var iterator = current.iterator(); iterator.hasNext(); ) {
+            Timer<K> timer = iterator.next();
+            if (timer.deadline.isAfter(now)) {
+                break;
+            }
+            iterator.remove();
+            scheduled.remove(timer.key);
+            due.add(timer.key);
+        }
+        return due;
+    }
+
     public synchronized int size() {
         return scheduled.size();
     }
