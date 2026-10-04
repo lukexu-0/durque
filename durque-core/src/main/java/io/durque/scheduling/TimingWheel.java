@@ -109,6 +109,27 @@ public final class TimingWheel<K> {
         }
     }
 
+    private void cascade(long from, long to) {
+        // Visit each crossed slot at most once, even across many revolutions. Drain low levels
+        // first so a timer moved down relative to the new cursor cannot be visited again.
+        for (int base = 0; from != to; base += SLOTS) {
+            int first = (int) (from & MASK) + 1;
+            int last = (from >>> BITS) == (to >>> BITS) ? (int) (to & MASK) : MASK;
+            for (int digit = first; digit <= last; digit++) {
+                Timer<K> timer = heads.set(base + digit, null);
+                while (timer != null) {
+                    Timer<K> next = timer.next;
+                    timer.previous = null;
+                    timer.next = null;
+                    place(timer);
+                    timer = next;
+                }
+            }
+            from >>>= BITS;
+            to >>>= BITS;
+        }
+    }
+
     // Intrusive links allow cancellation without scanning a slot or retaining stale entries.
     private static final class Timer<K> {
         final K key;
