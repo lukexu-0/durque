@@ -80,5 +80,13 @@ public final class Step {
         private Duration speculateAfter;
         private String bucket;
         private int cost = 1;
+
+        private Builder(String name, Action action) {
+            this.name = Workflow.requireName(name);
+            if (action == null) {
+                throw new IllegalArgumentException("action is required");
+            }
+            this.action = action;
+        }
     }
 }
