@@ -68,6 +68,10 @@ public final class Step {
         return Duration.ofMillis(millis << shift);
     }
 
+    public Duration delay() {
+        return delay;
+    }
+
     public static final class Builder {
         private final String name;
         private final Action action;
@@ -150,6 +154,10 @@ public final class Step {
                         field + " must be in whole milliseconds from zero to " + limit);
             }
             return value;
+        }
+
+        Step build() {
+            return new Step(this);
         }
     }
 }
