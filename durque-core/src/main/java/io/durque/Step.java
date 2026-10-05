@@ -99,5 +99,21 @@ public final class Step {
             }
             return this;
         }
+
+        /**
+         * Require this predecessor to succeed on the specified route. All conditions must match.
+         */
+        public Builder when(String predecessor, String route) {
+            Workflow.requireName(predecessor);
+            if (route == null || route.isBlank() || route.indexOf('\0') >= 0) {
+                throw new IllegalArgumentException("route must be nonblank and contain no NUL");
+            }
+            String existing = conditions.putIfAbsent(predecessor, route);
+            if (existing != null && !existing.equals(route)) {
+                throw new IllegalArgumentException("conflicting routes for " + predecessor);
+            }
+            dependencies.add(predecessor);
+            return this;
+        }
     }
 }
