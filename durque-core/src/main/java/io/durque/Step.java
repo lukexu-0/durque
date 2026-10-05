@@ -44,6 +44,14 @@ public final class Step {
         return conditions;
     }
 
+    public Action compensation() {
+        return compensation;
+    }
+
+    public int maxAttempts() {
+        return maxAttempts;
+    }
+
     public static final class Builder {
         private final String name;
         private final Action action;
