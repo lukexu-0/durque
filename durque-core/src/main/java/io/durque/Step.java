@@ -80,6 +80,10 @@ public final class Step {
         return bucket;
     }
 
+    public int cost() {
+        return cost;
+    }
+
     public static final class Builder {
         private final String name;
         private final Action action;
@@ -165,6 +169,11 @@ public final class Step {
                 throw new IllegalArgumentException("speculateAfter must be positive");
             }
             speculateAfter = duration;
+            return this;
+        }
+
+        public Builder bucket(String name) {
+            bucket = Workflow.requireName(name);
             return this;
         }
 
