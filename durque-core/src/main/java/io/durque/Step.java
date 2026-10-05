@@ -88,5 +88,16 @@ public final class Step {
             }
             this.action = action;
         }
+
+        /** Wait for all predecessors. An unconditional join tolerates some skipped branches. */
+        public Builder after(String... names) {
+            if (names == null || names.length == 0) {
+                throw new IllegalArgumentException("after requires at least one predecessor");
+            }
+            for (String predecessor : names) {
+                dependencies.add(Workflow.requireName(predecessor));
+            }
+            return this;
+        }
     }
 }
