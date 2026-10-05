@@ -127,5 +127,16 @@ public final class Step {
             compensation = action;
             return this;
         }
+
+        private static Duration duration(Duration value, Duration limit, String field) {
+            if (value == null
+                    || value.isNegative()
+                    || value.compareTo(limit) > 0
+                    || value.getNano() % 1_000_000 != 0) {
+                throw new IllegalArgumentException(
+                        field + " must be in whole milliseconds from zero to " + limit);
+            }
+            return value;
+        }
     }
 }
