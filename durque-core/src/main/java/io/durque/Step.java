@@ -128,6 +128,19 @@ public final class Step {
             return this;
         }
 
+        /**
+         * Attempts include the first execution. The initial backoff is in whole milliseconds, up to
+         * one day.
+         */
+        public Builder retry(int maxAttempts, Duration initialBackoff) {
+            if (maxAttempts < 1) {
+                throw new IllegalArgumentException("maxAttempts must be positive");
+            }
+            this.initialBackoff = duration(initialBackoff, MAX_BACKOFF, "initialBackoff");
+            this.maxAttempts = maxAttempts;
+            return this;
+        }
+
         private static Duration duration(Duration value, Duration limit, String field) {
             if (value == null
                     || value.isNegative()
