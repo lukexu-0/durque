@@ -76,6 +76,10 @@ public final class Step {
         return speculateAfter;
     }
 
+    public String bucket() {
+        return bucket;
+    }
+
     public static final class Builder {
         private final String name;
         private final Action action;
@@ -152,6 +156,15 @@ public final class Step {
         /** Delay initial eligibility by up to 365 days, in whole milliseconds. */
         public Builder delay(Duration duration) {
             delay = duration(duration, MAX_TIMER, "delay");
+            return this;
+        }
+
+        /** Permit a concurrent attempt after a positive interval of up to 365 days. */
+        public Builder speculateAfter(Duration duration) {
+            if (duration(duration, MAX_TIMER, "speculateAfter").isZero()) {
+                throw new IllegalArgumentException("speculateAfter must be positive");
+            }
+            speculateAfter = duration;
             return this;
         }
 
