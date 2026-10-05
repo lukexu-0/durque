@@ -52,6 +52,22 @@ public final class Step {
         return maxAttempts;
     }
 
+    /** Exponential delay after a one-based failed attempt, saturating at one day. */
+    public Duration backoff(int failedAttempt) {
+        if (failedAttempt < 1) {
+            throw new IllegalArgumentException("failedAttempt must be positive");
+        }
+        if (failedAttempt == 1 || initialBackoff.isZero()) {
+            return initialBackoff;
+        }
+        int shift = failedAttempt - 1;
+        long millis = initialBackoff.toMillis();
+        if (shift >= Long.SIZE || millis > (MAX_BACKOFF.toMillis() >>> shift)) {
+            return MAX_BACKOFF;
+        }
+        return Duration.ofMillis(millis << shift);
+    }
+
     public static final class Builder {
         private final String name;
         private final Action action;
