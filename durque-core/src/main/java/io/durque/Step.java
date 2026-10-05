@@ -115,5 +115,17 @@ public final class Step {
             dependencies.add(predecessor);
             return this;
         }
+
+        /**
+         * Undo a completed step on run failure. Partial checkpoint effects are not undone
+         * automatically.
+         */
+        public Builder compensate(Action action) {
+            if (action == null) {
+                throw new IllegalArgumentException("compensation is required");
+            }
+            compensation = action;
+            return this;
+        }
     }
 }
