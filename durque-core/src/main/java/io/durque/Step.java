@@ -72,6 +72,10 @@ public final class Step {
         return delay;
     }
 
+    public Duration speculateAfter() {
+        return speculateAfter;
+    }
+
     public static final class Builder {
         private final String name;
         private final Action action;
@@ -142,6 +146,12 @@ public final class Step {
             }
             this.initialBackoff = duration(initialBackoff, MAX_BACKOFF, "initialBackoff");
             this.maxAttempts = maxAttempts;
+            return this;
+        }
+
+        /** Delay initial eligibility by up to 365 days, in whole milliseconds. */
+        public Builder delay(Duration duration) {
+            delay = duration(duration, MAX_TIMER, "delay");
             return this;
         }
 
