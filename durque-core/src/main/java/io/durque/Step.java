@@ -177,6 +177,14 @@ public final class Step {
             return this;
         }
 
+        public Builder cost(int cost) {
+            if (cost < 1 || cost > 100) {
+                throw new IllegalArgumentException("cost must be in 1..100");
+            }
+            this.cost = cost;
+            return this;
+        }
+
         private static Duration duration(Duration value, Duration limit, String field) {
             if (value == null
                     || value.isNegative()
