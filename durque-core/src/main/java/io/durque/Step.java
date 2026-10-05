@@ -36,6 +36,14 @@ public final class Step {
         return action;
     }
 
+    public Set<String> dependencies() {
+        return dependencies;
+    }
+
+    public Map<String, String> conditions() {
+        return conditions;
+    }
+
     public static final class Builder {
         private final String name;
         private final Action action;
