@@ -24,6 +24,20 @@ public final class Step {
     private final String bucket;
     private final int cost;
 
+    private Step(Builder builder) {
+        name = builder.name;
+        action = builder.action;
+        dependencies = Collections.unmodifiableSet(new TreeSet<>(builder.dependencies));
+        conditions = Collections.unmodifiableMap(new TreeMap<>(builder.conditions));
+        compensation = builder.compensation;
+        maxAttempts = builder.maxAttempts;
+        initialBackoff = builder.initialBackoff;
+        delay = builder.delay;
+        speculateAfter = builder.speculateAfter;
+        bucket = builder.bucket;
+        cost = builder.cost;
+    }
+
     public static Builder named(String name, Action action) {
         return new Builder(name, action);
     }
