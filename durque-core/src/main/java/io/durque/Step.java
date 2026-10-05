@@ -24,6 +24,18 @@ public final class Step {
     private final String bucket;
     private final int cost;
 
+    public static Builder named(String name, Action action) {
+        return new Builder(name, action);
+    }
+
+    public String name() {
+        return name;
+    }
+
+    public Action action() {
+        return action;
+    }
+
     public static final class Builder {
         private final String name;
         private final Action action;
