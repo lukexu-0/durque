@@ -1,0 +1,34 @@
+package io.durque;
+
+import java.io.DataOutputStream;
+import java.io.IOException;
+import java.io.OutputStream;
+import java.security.DigestOutputStream;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.HashMap;
+import java.util.HexFormat;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.PriorityQueue;
+import java.util.regex.Pattern;
+
+/** A validated DAG. Independent steps are ordered by name to make traversal reproducible. */
+public final class Workflow {
+    private static final Pattern NAME = Pattern.compile("[a-zA-Z][a-zA-Z0-9_.-]{0,127}");
+
+    private final String name;
+    private final int version;
+    private final Map<String, Step> steps;
+    private final String fingerprint;
+
+    public static final class Builder {
+        private final String name;
+        private final int version;
+        private final Map<String, Step> steps = new HashMap<>();
+        private String revision;
+    }
+}
