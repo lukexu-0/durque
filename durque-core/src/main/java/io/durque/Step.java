@@ -1,0 +1,40 @@
+package io.durque;
+
+import java.time.Duration;
+import java.util.Collections;
+import java.util.Map;
+import java.util.Set;
+import java.util.TreeMap;
+import java.util.TreeSet;
+
+/** An immutable step definition. A condition is also a dependency, never an alternative to one. */
+public final class Step {
+    private static final Duration MAX_BACKOFF = Duration.ofDays(1);
+    private static final Duration MAX_TIMER = Duration.ofDays(365);
+
+    private final String name;
+    private final Action action;
+    private final Set<String> dependencies;
+    private final Map<String, String> conditions;
+    private final Action compensation;
+    private final int maxAttempts;
+    private final Duration initialBackoff;
+    private final Duration delay;
+    private final Duration speculateAfter;
+    private final String bucket;
+    private final int cost;
+
+    public static final class Builder {
+        private final String name;
+        private final Action action;
+        private final Set<String> dependencies = new TreeSet<>();
+        private final Map<String, String> conditions = new TreeMap<>();
+        private Action compensation;
+        private int maxAttempts = 3;
+        private Duration initialBackoff = Duration.ofSeconds(1);
+        private Duration delay = Duration.ZERO;
+        private Duration speculateAfter;
+        private String bucket;
+        private int cost = 1;
+    }
+}
