@@ -97,6 +97,18 @@ public final class Workflow {
             return this;
         }
 
+        /** Snapshot a step. Its predecessors may be declared later. */
+        public Builder step(Step.Builder builder) {
+            if (builder == null) {
+                throw new IllegalArgumentException("step is required");
+            }
+            Step step = builder.build();
+            if (steps.putIfAbsent(step.name(), step) != null) {
+                throw new IllegalArgumentException("duplicate step: " + step.name());
+            }
+            return this;
+        }
+
         public Workflow build() {
             if (steps.isEmpty()) {
                 throw new IllegalArgumentException("workflow requires at least one step");
