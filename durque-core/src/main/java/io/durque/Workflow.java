@@ -47,6 +47,14 @@ public final class Workflow {
         return steps;
     }
 
+    public Step step(String name) {
+        Step step = steps.get(name);
+        if (step == null) {
+            throw new IllegalArgumentException("unknown step: " + name);
+        }
+        return step;
+    }
+
     static String requireName(String name) {
         if (name == null || !NAME.matcher(name).matches()) {
             throw new IllegalArgumentException("name must match " + NAME.pattern() + ": " + name);
