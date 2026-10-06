@@ -25,12 +25,21 @@ public final class Workflow {
     private final Map<String, Step> steps;
     private final String fingerprint;
 
+    public static Builder builder(String name, int version) {
+        return new Builder(name, version);
+    }
+
     public String name() {
         return name;
     }
 
     public int version() {
         return version;
+    }
+
+    /** Digest of the graph, options and explicit revision, not executable handler code. */
+    public String fingerprint() {
+        return fingerprint;
     }
 
     public static final class Builder {
