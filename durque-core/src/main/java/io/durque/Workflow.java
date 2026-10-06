@@ -42,6 +42,18 @@ public final class Workflow {
         return fingerprint;
     }
 
+    /** Immutable topological order, independent of declaration order. */
+    public Map<String, Step> steps() {
+        return steps;
+    }
+
+    static String requireName(String name) {
+        if (name == null || !NAME.matcher(name).matches()) {
+            throw new IllegalArgumentException("name must match " + NAME.pattern() + ": " + name);
+        }
+        return name;
+    }
+
     public static final class Builder {
         private final String name;
         private final int version;
