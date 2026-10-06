@@ -25,6 +25,13 @@ public final class Workflow {
     private final Map<String, Step> steps;
     private final String fingerprint;
 
+    private Workflow(Builder builder) {
+        name = builder.name;
+        version = builder.version;
+        steps = Collections.unmodifiableMap(topologicalOrder(builder.steps));
+        fingerprint = digest(builder.revision);
+    }
+
     public static Builder builder(String name, int version) {
         return new Builder(name, version);
     }
