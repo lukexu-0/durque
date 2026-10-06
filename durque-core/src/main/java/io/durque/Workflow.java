@@ -76,5 +76,17 @@ public final class Workflow {
             }
             this.version = version;
         }
+
+        /**
+         * Include a handler revision in the fingerprint. Publish a new version for incompatible
+         * changes.
+         */
+        public Builder revision(String revision) {
+            if (revision == null || revision.isBlank()) {
+                throw new IllegalArgumentException("revision must be nonblank");
+            }
+            this.revision = revision;
+            return this;
+        }
     }
 }
