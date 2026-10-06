@@ -62,6 +62,40 @@ public final class Workflow {
         return name;
     }
 
+    private static Map<String, Step> topologicalOrder(Map<String, Step> definitions) {
+        var remaining = HashMap.<String, Integer>newHashMap(definitions.size());
+        var successors = new HashMap<String, List<String>>();
+        var ready = new PriorityQueue<String>();
+        for (Step step : definitions.values()) {
+            if (step.dependencies().isEmpty()) {
+                ready.add(step.name());
+            } else {
+                remaining.put(step.name(), step.dependencies().size());
+            }
+            for (String dependency : step.dependencies()) {
+                if (!definitions.containsKey(dependency)) {
+                    throw new IllegalArgumentException(
+                            step.name() + " depends on unknown step: " + dependency);
+                }
+                successors.computeIfAbsent(dependency, key -> new ArrayList<>()).add(step.name());
+            }
+        }
+        var ordered = LinkedHashMap.<String, Step>newLinkedHashMap(definitions.size());
+        while (!ready.isEmpty()) {
+            String name = ready.remove();
+            ordered.put(name, definitions.get(name));
+            for (String successor : successors.getOrDefault(name, List.of())) {
+                if (remaining.merge(successor, -1, Integer::sum) == 0) {
+                    ready.add(successor);
+                }
+            }
+        }
+        if (ordered.size() != definitions.size()) {
+            throw new IllegalArgumentException("workflow contains a dependency cycle");
+        }
+        return ordered;
+    }
+
     private static void writeText(DataOutputStream out, String value) throws IOException {
         if (value == null) {
             out.writeInt(-1);
