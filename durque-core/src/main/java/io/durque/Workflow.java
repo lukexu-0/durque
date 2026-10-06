@@ -54,6 +54,15 @@ public final class Workflow {
         return name;
     }
 
+    private static void writeText(DataOutputStream out, String value) throws IOException {
+        if (value == null) {
+            out.writeInt(-1);
+        } else {
+            out.writeInt(value.length());
+            out.writeChars(value);
+        }
+    }
+
     public static final class Builder {
         private final String name;
         private final int version;
