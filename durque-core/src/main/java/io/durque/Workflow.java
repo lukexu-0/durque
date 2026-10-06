@@ -88,5 +88,12 @@ public final class Workflow {
             this.revision = revision;
             return this;
         }
+
+        public Workflow build() {
+            if (steps.isEmpty()) {
+                throw new IllegalArgumentException("workflow requires at least one step");
+            }
+            return new Workflow(this);
+        }
     }
 }
