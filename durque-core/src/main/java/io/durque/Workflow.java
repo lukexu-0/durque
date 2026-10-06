@@ -25,6 +25,14 @@ public final class Workflow {
     private final Map<String, Step> steps;
     private final String fingerprint;
 
+    public String name() {
+        return name;
+    }
+
+    public int version() {
+        return version;
+    }
+
     public static final class Builder {
         private final String name;
         private final int version;
