@@ -68,5 +68,13 @@ public final class Workflow {
         private final int version;
         private final Map<String, Step> steps = new HashMap<>();
         private String revision;
+
+        private Builder(String name, int version) {
+            this.name = requireName(name);
+            if (version < 1) {
+                throw new IllegalArgumentException("version must be positive");
+            }
+            this.version = version;
+        }
     }
 }
