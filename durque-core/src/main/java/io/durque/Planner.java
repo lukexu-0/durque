@@ -20,4 +20,25 @@ public final class Planner {
                             : Collections.unmodifiableMap(new LinkedHashMap<>(changes));
         }
     }
+
+    private static StepStatus resolve(
+            Step step, Map<String, StepView> steps, Map<String, StepStatus> changes) {
+        boolean reachable = step.dependencies().isEmpty();
+        boolean matches = true;
+        for (String name : step.dependencies()) {
+            StepView predecessor = steps.get(name);
+            // Earlier nodes in topological order may already have been skipped in this plan.
+            StepStatus status = changes.getOrDefault(name, predecessor.status());
+            if (status != StepStatus.SUCCEEDED && status != StepStatus.SKIPPED) {
+                return StepStatus.WAITING;
+            }
+            reachable |= status == StepStatus.SUCCEEDED;
+            String condition = step.conditions().get(name);
+            if (condition != null
+                    && (status != StepStatus.SUCCEEDED || !condition.equals(predecessor.route()))) {
+                matches = false;
+            }
+        }
+        return reachable && matches ? StepStatus.READY : StepStatus.SKIPPED;
+    }
 }
