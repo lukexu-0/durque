@@ -96,6 +96,41 @@ public final class Workflow {
         return ordered;
     }
 
+    // Length-prefixed fields keep user-supplied strings unambiguous. Both steps and edges
+    // have canonical iteration orders; the hash never depends on map iteration or lambda identity.
+    private String digest(String revision) {
+        try {
+            MessageDigest digest = MessageDigest.getInstance("SHA-256");
+            try (var out =
+                    new DataOutputStream(
+                            new DigestOutputStream(OutputStream.nullOutputStream(), digest))) {
+                writeText(out, name);
+                out.writeInt(version);
+                writeText(out, revision);
+                out.writeInt(steps.size());
+                for (Step step : steps.values()) {
+                    writeText(out, step.name());
+                    out.writeBoolean(step.compensation() != null);
+                    out.writeInt(step.maxAttempts());
+                    out.writeLong(step.backoff(1).toMillis());
+                    out.writeLong(step.delay().toMillis());
+                    out.writeLong(
+                            step.speculateAfter() == null ? -1 : step.speculateAfter().toMillis());
+                    writeText(out, step.bucket());
+                    out.writeInt(step.cost());
+                    out.writeInt(step.dependencies().size());
+                    for (String predecessor : step.dependencies()) {
+                        writeText(out, predecessor);
+                        writeText(out, step.conditions().get(predecessor));
+                    }
+                }
+            }
+            return HexFormat.of().formatHex(digest.digest());
+        } catch (NoSuchAlgorithmException | IOException e) {
+            throw new IllegalStateException("cannot fingerprint workflow", e);
+        }
+    }
+
     private static void writeText(DataOutputStream out, String value) throws IOException {
         if (value == null) {
             out.writeInt(-1);
