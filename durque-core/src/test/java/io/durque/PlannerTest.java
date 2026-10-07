@@ -42,4 +42,8 @@ class PlannerTest {
                         .collect(
                                 Collectors.toUnmodifiableMap(StepView::name, Function.identity())));
     }
+
+    private static StepView routed(String name, String route) {
+        return new StepView(name, SUCCEEDED, 1, "output", route, null, null, null);
+    }
 }
