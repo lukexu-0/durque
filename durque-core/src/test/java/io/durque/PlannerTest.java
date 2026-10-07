@@ -46,4 +46,17 @@ class PlannerTest {
     private static StepView routed(String name, String route) {
         return new StepView(name, SUCCEEDED, 1, "output", route, null, null, null);
     }
+
+    private static StepView state(String name, StepStatus status) {
+        if (status == SUCCEEDED) {
+            return routed(name, null);
+        }
+        int attempt =
+                switch (status) {
+                    case WAITING, READY, SKIPPED, COMPENSATION_READY -> 0;
+                    default -> 1;
+                };
+        Instant due = status == READY || status == COMPENSATION_READY ? Instant.EPOCH : null;
+        return new StepView(name, status, attempt, null, null, null, null, due);
+    }
 }
