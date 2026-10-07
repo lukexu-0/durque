@@ -137,6 +137,53 @@ class PlannerTest {
         assertThat(skipped.status()).isEqualTo(RunStatus.SUCCEEDED);
     }
 
+    @Test
+    void conditionalJoinRequiresEveryMatchAndDoesNotSkipBeforeAllInputsSettle() {
+        Workflow workflow =
+                Workflow.builder("consent", 1)
+                        .step(step("first"))
+                        .step(step("second").when("first", "yes"))
+                        .step(step("third"))
+                        .step(step("join").when("second", "accept").when("third", "approved"))
+                        .build();
+        var pending =
+                plan(
+                        workflow,
+                        RunStatus.RUNNING,
+                        routed("first", "yes"),
+                        routed("second", "reject"),
+                        state("third", RUNNING),
+                        state("join", WAITING));
+        assertThat(pending.changes()).isEmpty();
+        var mismatch =
+                plan(
+                        workflow,
+                        RunStatus.RUNNING,
+                        routed("first", "yes"),
+                        routed("second", "reject"),
+                        routed("third", "approved"),
+                        state("join", WAITING));
+        assertThat(mismatch.changes()).isEqualTo(Map.of("join", SKIPPED));
+        var missing =
+                plan(
+                        workflow,
+                        RunStatus.RUNNING,
+                        routed("first", "no"),
+                        state("second", WAITING),
+                        routed("third", "approved"),
+                        state("join", WAITING));
+        assertThat(missing.changes()).isEqualTo(Map.of("second", SKIPPED, "join", SKIPPED));
+        var matching =
+                plan(
+                        workflow,
+                        RunStatus.RUNNING,
+                        routed("first", "yes"),
+                        routed("second", "accept"),
+                        routed("third", "approved"),
+                        state("join", WAITING));
+        assertThat(matching.changes()).isEqualTo(Map.of("join", READY));
+    }
+
     private static Step.Builder step(String name) {
         return Step.named(name, ACTION);
     }
