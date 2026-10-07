@@ -21,6 +21,31 @@ public final class Planner {
         }
     }
 
+    /** Advance after recording an attempt's outcome, or from an initial all-waiting snapshot. */
+    public static Plan advance(Workflow workflow, RunStatus status, Map<String, StepView> steps) {
+        if (workflow == null || status == null || steps == null) {
+            throw new IllegalArgumentException("workflow, status and steps are required");
+        }
+        if (status.terminal()) {
+            return new Plan(status, Map.of());
+        }
+        if (steps.size() != workflow.steps().size()) {
+            throw new IllegalArgumentException("snapshot does not match workflow");
+        }
+        boolean failed = false;
+        for (String name : workflow.steps().keySet()) {
+            StepView view = steps.get(name);
+            if (view == null || !name.equals(view.name())) {
+                throw new IllegalArgumentException("missing or mismatched step: " + name);
+            }
+            failed |= view.status() == StepStatus.FAILED;
+        }
+        if (failed || status == RunStatus.COMPENSATING) {
+            return compensate(workflow, status, steps);
+        }
+        return forward(workflow, steps);
+    }
+
     private static Plan forward(Workflow workflow, Map<String, StepView> steps) {
         var changes = new LinkedHashMap<String, StepStatus>();
         boolean done = true;
