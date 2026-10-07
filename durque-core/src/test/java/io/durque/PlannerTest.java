@@ -87,6 +87,56 @@ class PlannerTest {
         assertThat(joined.changes()).isEqualTo(Map.of("join", READY));
     }
 
+    @Test
+    void routeSkipsPropagateInOnePassAndUnconditionalJoinWaitsForTheLiveBranch() {
+        Workflow workflow =
+                Workflow.builder("delivery", 1)
+                        .step(step("choose"))
+                        .step(step("ship").when("choose", "ship"))
+                        .step(step("pickup").when("choose", "pickup"))
+                        .step(step("notify").after("pickup"))
+                        .step(step("join").after("notify", "ship"))
+                        .build();
+        var branch =
+                plan(
+                        workflow,
+                        RunStatus.RUNNING,
+                        routed("choose", "ship"),
+                        state("pickup", WAITING),
+                        state("notify", WAITING),
+                        state("ship", WAITING),
+                        state("join", WAITING));
+        assertThat(branch.status()).isEqualTo(RunStatus.RUNNING);
+        assertThat(branch.changes())
+                .isEqualTo(Map.of("ship", READY, "pickup", SKIPPED, "notify", SKIPPED));
+        var joined =
+                plan(
+                        workflow,
+                        RunStatus.RUNNING,
+                        routed("choose", "ship"),
+                        state("pickup", SKIPPED),
+                        state("notify", SKIPPED),
+                        state("ship", SUCCEEDED),
+                        state("join", WAITING));
+        assertThat(joined.changes()).isEqualTo(Map.of("join", READY));
+
+        var skipped =
+                plan(
+                        workflow,
+                        RunStatus.RUNNING,
+                        state("choose", SUCCEEDED),
+                        state("pickup", WAITING),
+                        state("notify", WAITING),
+                        state("ship", WAITING),
+                        state("join", WAITING));
+        assertThat(skipped.changes())
+                .isEqualTo(
+                        Map.of(
+                                "ship", SKIPPED, "pickup", SKIPPED, "notify", SKIPPED, "join",
+                                SKIPPED));
+        assertThat(skipped.status()).isEqualTo(RunStatus.SUCCEEDED);
+    }
+
     private static Step.Builder step(String name) {
         return Step.named(name, ACTION);
     }
