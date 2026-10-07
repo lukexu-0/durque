@@ -292,6 +292,18 @@ class PlannerTest {
         assertThat(failed.changes()).isEqualTo(Map.of("notify", CANCELLED));
     }
 
+    @ParameterizedTest
+    @EnumSource(
+            value = RunStatus.class,
+            names = {"SUCCEEDED", "FAILED", "COMPENSATED", "COMPENSATION_FAILED"})
+    void terminalRunsNeverScheduleAnyWork(RunStatus status) {
+        Workflow workflow =
+                Workflow.builder("done", 1).step(step("job").compensate(ACTION)).build();
+        var result = plan(workflow, status, state("job", SUCCEEDED));
+        assertThat(result.status()).isEqualTo(status);
+        assertThat(result.changes()).isEmpty();
+    }
+
     private static Step.Builder step(String name) {
         return Step.named(name, ACTION);
     }
