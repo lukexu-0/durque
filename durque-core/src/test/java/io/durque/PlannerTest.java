@@ -269,6 +269,29 @@ class PlannerTest {
         assertThat(failed.changes()).isEmpty();
     }
 
+    @Test
+    void neverCompensatesInheritedSuccessesOrPartialCheckpointEffects() {
+        Workflow workflow =
+                Workflow.builder("fork", 1)
+                        .step(step("reserve").compensate(ACTION))
+                        .step(step("pack").after("reserve"))
+                        .step(step("ship").after("pack").compensate(ACTION))
+                        .step(step("notify").after("ship"))
+                        .build();
+        var inherited = new StepView("reserve", SUCCEEDED, 0, "parent", null, null, null, null);
+        var partial = new StepView("ship", FAILED, 1, null, null, "saved", "error", null);
+        var failed =
+                plan(
+                        workflow,
+                        RunStatus.RUNNING,
+                        inherited,
+                        state("pack", SUCCEEDED),
+                        partial,
+                        state("notify", WAITING));
+        assertThat(failed.status()).isEqualTo(RunStatus.FAILED);
+        assertThat(failed.changes()).isEqualTo(Map.of("notify", CANCELLED));
+    }
+
     private static Step.Builder step(String name) {
         return Step.named(name, ACTION);
     }
