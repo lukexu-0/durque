@@ -29,4 +29,17 @@ class PlannerTest {
             context -> {
                 throw new AssertionError("planning must never execute a handler");
             };
+
+    private static Step.Builder step(String name) {
+        return Step.named(name, ACTION);
+    }
+
+    private static Planner.Plan plan(Workflow workflow, RunStatus status, StepView... views) {
+        return Planner.advance(
+                workflow,
+                status,
+                Arrays.stream(views)
+                        .collect(
+                                Collectors.toUnmodifiableMap(StepView::name, Function.identity())));
+    }
 }
