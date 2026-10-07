@@ -25,6 +25,24 @@ class StepTest {
         assertThatIllegalArgumentException().isThrownBy(() -> step.backoff(0));
     }
 
+    @Test
+    void zeroBackoffRemainsImmediateAndOtherTimersRetainMillisecondPrecision() {
+        Step step =
+                configure(
+                        Step.named("send", RUN)
+                                .retry(5, Duration.ZERO)
+                                .delay(Duration.ofMillis(1234))
+                                .speculateAfter(Duration.ofMillis(1))
+                                .bucket("sms.eu")
+                                .cost(100));
+        assertThat(step.maxAttempts()).isEqualTo(5);
+        assertThat(step.backoff(Integer.MAX_VALUE)).isEqualTo(Duration.ZERO);
+        assertThat(step.delay()).isEqualTo(Duration.ofMillis(1234));
+        assertThat(step.speculateAfter()).isEqualTo(Duration.ofMillis(1));
+        assertThat(step.bucket()).isEqualTo("sms.eu");
+        assertThat(step.cost()).isEqualTo(100);
+    }
+
     @ParameterizedTest
     @MethodSource("invalidTimers")
     void rejectsLossyOrOutOfRangeTimers(Duration invalid) {
