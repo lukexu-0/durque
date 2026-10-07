@@ -304,6 +304,19 @@ class PlannerTest {
         assertThat(result.changes()).isEmpty();
     }
 
+    @Test
+    void rejectsIncompleteOrMismatchedSnapshotsRatherThanAdvancingTheWrongRun() {
+        Workflow workflow = Workflow.builder("job", 1).step(step("send")).build();
+        assertThatIllegalArgumentException()
+                .isThrownBy(() -> Planner.advance(workflow, RunStatus.RUNNING, Map.of()));
+        assertThatIllegalArgumentException()
+                .isThrownBy(() ->
+                        Planner.advance(
+                                workflow,
+                                RunStatus.RUNNING,
+                                Map.of("send", state("other", SUCCEEDED))));
+    }
+
     private static Step.Builder step(String name) {
         return Step.named(name, ACTION);
     }
