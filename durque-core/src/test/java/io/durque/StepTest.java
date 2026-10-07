@@ -28,4 +28,20 @@ class StepTest {
                 Duration.ofNanos(1_000_001),
                 Duration.ofSeconds(Long.MAX_VALUE));
     }
+
+    @Test
+    void rejectsInvalidExecutionPoliciesAndAmbiguousConditions() {
+        var step = Step.named("send", RUN);
+        assertThatIllegalArgumentException().isThrownBy(() -> Step.named("send", null));
+        assertThatIllegalArgumentException().isThrownBy(() -> step.compensate(null));
+        assertThatIllegalArgumentException().isThrownBy(() -> step.retry(0, Duration.ZERO));
+        assertThatIllegalArgumentException().isThrownBy(() -> step.retry(1, Duration.ofDays(2)));
+        assertThatIllegalArgumentException().isThrownBy(() -> step.speculateAfter(Duration.ZERO));
+        assertThatIllegalArgumentException().isThrownBy(() -> step.cost(0));
+        assertThatIllegalArgumentException().isThrownBy(() -> step.cost(101));
+        assertThatIllegalArgumentException().isThrownBy(() -> step.when("choose", "  "));
+        assertThatIllegalArgumentException().isThrownBy(() -> step.when("choose", "x\0y"));
+        assertThatIllegalArgumentException()
+                .isThrownBy(() -> step.when("choose", "yes").when("choose", "no"));
+    }
 }
