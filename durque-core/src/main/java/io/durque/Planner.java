@@ -57,4 +57,38 @@ public final class Planner {
         }
         return reachable && matches ? StepStatus.READY : StepStatus.SKIPPED;
     }
+
+    private static Plan compensate(
+            Workflow workflow, RunStatus status, Map<String, StepView> steps) {
+        var changes = new LinkedHashMap<String, StepStatus>();
+        boolean active = false;
+        String next = null;
+        for (Step step : workflow.steps().values()) {
+            StepView view = steps.get(step.name());
+            switch (view.status()) {
+                case WAITING, READY, RUNNING -> changes.put(step.name(), StepStatus.CANCELLED);
+                case COMPENSATION_FAILED -> {
+                    return new Plan(RunStatus.COMPENSATION_FAILED, Map.of());
+                }
+                case COMPENSATION_READY, COMPENSATING -> active = true;
+                case SUCCEEDED -> {
+                    // The last eligible step is first in reverse topological order. A fork
+                    // inherits successes at attempt zero; their effects belong to its parent.
+                    if (view.attempt() > 0 && step.compensation() != null) {
+                        next = step.name();
+                    }
+                }
+                case SKIPPED, FAILED, CANCELLED, COMPENSATED -> {}
+            }
+        }
+        if (!active && next == null) {
+            return new Plan(
+                    status == RunStatus.COMPENSATING ? RunStatus.COMPENSATED : RunStatus.FAILED,
+                    changes);
+        }
+        if (!active) {
+            changes.put(next, StepStatus.COMPENSATION_READY);
+        }
+        return new Plan(RunStatus.COMPENSATING, changes);
+    }
 }
