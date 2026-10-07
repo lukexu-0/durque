@@ -20,4 +20,12 @@ class StepTest {
         assertThatIllegalArgumentException().isThrownBy(() -> step.delay(invalid));
         assertThatIllegalArgumentException().isThrownBy(() -> step.speculateAfter(invalid));
     }
+
+    static Stream<Duration> invalidTimers() {
+        return Stream.of(
+                null,
+                Duration.ofMillis(-1),
+                Duration.ofNanos(1_000_001),
+                Duration.ofSeconds(Long.MAX_VALUE));
+    }
 }
