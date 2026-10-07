@@ -11,4 +11,13 @@ import org.junit.jupiter.params.provider.MethodSource;
 
 class StepTest {
     private static final Action RUN = context -> StepResult.complete("ok");
+
+    @ParameterizedTest
+    @MethodSource("invalidTimers")
+    void rejectsLossyOrOutOfRangeTimers(Duration invalid) {
+        var step = Step.named("send", RUN);
+        assertThatIllegalArgumentException().isThrownBy(() -> step.retry(1, invalid));
+        assertThatIllegalArgumentException().isThrownBy(() -> step.delay(invalid));
+        assertThatIllegalArgumentException().isThrownBy(() -> step.speculateAfter(invalid));
+    }
 }
