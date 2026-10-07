@@ -184,6 +184,43 @@ class PlannerTest {
         assertThat(matching.changes()).isEqualTo(Map.of("join", READY));
     }
 
+    @Test
+    void failureCancelsEveryUnfinishedStepAndSchedulesOnlyTheLastEligibleSuccess() {
+        Workflow workflow =
+                Workflow.builder("order", 1)
+                        .step(step("reserve").compensate(ACTION))
+                        .step(step("charge").after("reserve").compensate(ACTION))
+                        .step(step("audit").after("charge"))
+                        .step(step("deliver").after("audit").compensate(ACTION))
+                        .step(step("receipt").after("deliver"))
+                        .step(step("archive"))
+                        .step(step("index").compensate(ACTION))
+                        .build();
+        var failed =
+                plan(
+                        workflow,
+                        RunStatus.RUNNING,
+                        state("reserve", SUCCEEDED),
+                        state("deliver", FAILED),
+                        state("receipt", WAITING),
+                        state("charge", SUCCEEDED),
+                        state("archive", READY),
+                        state("index", RUNNING),
+                        state("audit", SUCCEEDED));
+        assertThat(failed.status()).isEqualTo(RunStatus.COMPENSATING);
+        assertThat(failed.changes())
+                .isEqualTo(
+                        Map.of(
+                                "receipt",
+                                CANCELLED,
+                                "archive",
+                                CANCELLED,
+                                "index",
+                                CANCELLED,
+                                "charge",
+                                COMPENSATION_READY));
+    }
+
     private static Step.Builder step(String name) {
         return Step.named(name, ACTION);
     }
