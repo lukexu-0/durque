@@ -21,6 +21,22 @@ public final class Planner {
         }
     }
 
+    private static Plan forward(Workflow workflow, Map<String, StepView> steps) {
+        var changes = new LinkedHashMap<String, StepStatus>();
+        boolean done = true;
+        for (Step step : workflow.steps().values()) {
+            StepStatus status = steps.get(step.name()).status();
+            if (status == StepStatus.WAITING) {
+                status = resolve(step, steps, changes);
+                if (status != StepStatus.WAITING) {
+                    changes.put(step.name(), status);
+                }
+            }
+            done &= status == StepStatus.SUCCEEDED || status == StepStatus.SKIPPED;
+        }
+        return new Plan(done ? RunStatus.SUCCEEDED : RunStatus.RUNNING, changes);
+    }
+
     private static StepStatus resolve(
             Step step, Map<String, StepView> steps, Map<String, StepStatus> changes) {
         boolean reachable = step.dependencies().isEmpty();
