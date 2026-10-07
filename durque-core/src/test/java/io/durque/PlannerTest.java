@@ -221,6 +221,54 @@ class PlannerTest {
                                 COMPENSATION_READY));
     }
 
+    @Test
+    void sagaWaitsForRetriesAndActiveCompensationThenUnwindsOrStopsOnFailure() {
+        Workflow workflow =
+                Workflow.builder("saga", 1)
+                        .step(step("charge").after("reserve").compensate(ACTION))
+                        .step(step("reserve").compensate(ACTION))
+                        .step(step("deliver").after("charge"))
+                        .build();
+        for (StepStatus active : new StepStatus[] {COMPENSATION_READY, COMPENSATING}) {
+            var waiting =
+                    plan(
+                            workflow,
+                            RunStatus.COMPENSATING,
+                            state("charge", active),
+                            state("reserve", SUCCEEDED),
+                            state("deliver", FAILED));
+            assertThat(waiting.status()).isEqualTo(RunStatus.COMPENSATING);
+            assertThat(waiting.changes()).isEmpty();
+        }
+        var next =
+                plan(
+                        workflow,
+                        RunStatus.COMPENSATING,
+                        state("charge", COMPENSATED),
+                        state("reserve", SUCCEEDED),
+                        state("deliver", FAILED));
+        assertThat(next.status()).isEqualTo(RunStatus.COMPENSATING);
+        assertThat(next.changes()).isEqualTo(Map.of("reserve", COMPENSATION_READY));
+        var done =
+                plan(
+                        workflow,
+                        RunStatus.COMPENSATING,
+                        state("charge", COMPENSATED),
+                        state("reserve", COMPENSATED),
+                        state("deliver", FAILED));
+        assertThat(done.status()).isEqualTo(RunStatus.COMPENSATED);
+        assertThat(done.changes()).isEmpty();
+        var failed =
+                plan(
+                        workflow,
+                        RunStatus.COMPENSATING,
+                        state("charge", COMPENSATION_FAILED),
+                        state("reserve", SUCCEEDED),
+                        state("deliver", FAILED));
+        assertThat(failed.status()).isEqualTo(RunStatus.COMPENSATION_FAILED);
+        assertThat(failed.changes()).isEmpty();
+    }
+
     private static Step.Builder step(String name) {
         return Step.named(name, ACTION);
     }
