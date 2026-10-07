@@ -12,6 +12,19 @@ import org.junit.jupiter.params.provider.MethodSource;
 class StepTest {
     private static final Action RUN = context -> StepResult.complete("ok");
 
+    @Test
+    void retryDelayDoublesAndSaturatesWithoutWrapping() {
+        Step step = configure(Step.named("send", RUN).retry(100, Duration.ofMillis(750)));
+        assertThat(step.backoff(1)).isEqualTo(Duration.ofMillis(750));
+        assertThat(step.backoff(2)).isEqualTo(Duration.ofMillis(1500));
+        assertThat(step.backoff(3)).isEqualTo(Duration.ofSeconds(3));
+        assertThat(step.backoff(17)).isEqualTo(Duration.ofSeconds(49_152));
+        assertThat(step.backoff(18)).isEqualTo(Duration.ofDays(1));
+        assertThat(step.backoff(65)).isEqualTo(Duration.ofDays(1));
+        assertThat(step.backoff(Integer.MAX_VALUE)).isEqualTo(Duration.ofDays(1));
+        assertThatIllegalArgumentException().isThrownBy(() -> step.backoff(0));
+    }
+
     @ParameterizedTest
     @MethodSource("invalidTimers")
     void rejectsLossyOrOutOfRangeTimers(Duration invalid) {
