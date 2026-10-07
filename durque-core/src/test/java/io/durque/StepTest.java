@@ -44,4 +44,8 @@ class StepTest {
         assertThatIllegalArgumentException()
                 .isThrownBy(() -> step.when("choose", "yes").when("choose", "no"));
     }
+
+    private static Step configure(Step.Builder step) {
+        return Workflow.builder("message", 1).step(step).build().step("send");
+    }
 }
