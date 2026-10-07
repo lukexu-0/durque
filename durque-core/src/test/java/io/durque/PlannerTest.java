@@ -30,6 +30,63 @@ class PlannerTest {
                 throw new AssertionError("planning must never execute a handler");
             };
 
+    @Test
+    void schedulesAllRootsAndFansOutWithoutReschedulingActiveSteps() {
+        Workflow workflow =
+                Workflow.builder("fanout", 1)
+                        .step(step("join").after("left", "right"))
+                        .step(step("left").after("start"))
+                        .step(step("right").after("start"))
+                        .step(step("start"))
+                        .step(step("independent"))
+                        .build();
+        var initial =
+                plan(
+                        workflow,
+                        RunStatus.RUNNING,
+                        state("join", WAITING),
+                        state("left", WAITING),
+                        state("right", WAITING),
+                        state("independent", WAITING),
+                        state("start", WAITING));
+        assertThat(initial.status()).isEqualTo(RunStatus.RUNNING);
+        assertThat(initial.changes()).isEqualTo(Map.of("independent", READY, "start", READY));
+        assertThatThrownBy(() -> initial.changes().clear())
+                .isInstanceOf(UnsupportedOperationException.class);
+
+        var fanout =
+                plan(
+                        workflow,
+                        RunStatus.RUNNING,
+                        state("start", SUCCEEDED),
+                        state("left", WAITING),
+                        state("right", WAITING),
+                        state("independent", RUNNING),
+                        state("join", WAITING));
+        assertThat(fanout.changes()).isEqualTo(Map.of("left", READY, "right", READY));
+        var pending =
+                plan(
+                        workflow,
+                        RunStatus.RUNNING,
+                        state("start", SUCCEEDED),
+                        state("left", SUCCEEDED),
+                        state("right", RUNNING),
+                        state("independent", READY),
+                        state("join", WAITING));
+        assertThat(pending.status()).isEqualTo(RunStatus.RUNNING);
+        assertThat(pending.changes()).isEmpty();
+        var joined =
+                plan(
+                        workflow,
+                        RunStatus.RUNNING,
+                        state("start", SUCCEEDED),
+                        state("left", SUCCEEDED),
+                        state("right", SUCCEEDED),
+                        state("independent", READY),
+                        state("join", WAITING));
+        assertThat(joined.changes()).isEqualTo(Map.of("join", READY));
+    }
+
     private static Step.Builder step(String name) {
         return Step.named(name, ACTION);
     }
