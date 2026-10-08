@@ -14,6 +14,34 @@ class WorkflowTest {
     private static final Action RUN = context -> StepResult.complete("ok");
 
     @Test
+    void snapshotsDefinitionsAndResolvesForwardReferencesInTopologicalOrder() {
+        var finish = Step.named("finish", RUN).after("ship").when("reserve", "ok");
+        var builder =
+                Workflow.builder("Order.v2-fast", 2)
+                        .step(finish)
+                        .step(Step.named("ship", RUN).after("reserve"))
+                        .step(Step.named("reserve", RUN));
+        finish.cost(75).when("another", "ok");
+        Workflow workflow = builder.build();
+        builder.step(Step.named("another", RUN));
+
+        assertThat(workflow.steps().keySet()).containsExactly("reserve", "ship", "finish");
+        Step snapshot = workflow.step("finish");
+        assertThat(snapshot.cost()).isOne();
+        assertThat(snapshot.dependencies()).containsExactlyInAnyOrder("ship", "reserve");
+        assertThat(snapshot.conditions())
+                .containsOnlyKeys("reserve")
+                .containsEntry("reserve", "ok");
+        assertThatThrownBy(() -> workflow.steps().clear())
+                .isInstanceOf(UnsupportedOperationException.class);
+        assertThatThrownBy(() -> snapshot.dependencies().clear())
+                .isInstanceOf(UnsupportedOperationException.class);
+        assertThatThrownBy(() -> snapshot.conditions().clear())
+                .isInstanceOf(UnsupportedOperationException.class);
+        assertThatIllegalArgumentException().isThrownBy(() -> workflow.step("another"));
+    }
+
+    @Test
     void rejectsEmptyDuplicateMissingAndCyclicDefinitions() {
         assertThatIllegalArgumentException().isThrownBy(() -> Workflow.builder("test", 1).build());
         assertThatIllegalArgumentException()
