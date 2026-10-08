@@ -14,4 +14,35 @@ class AdaptiveConcurrencyTest {
     private static final Duration TARGET = Duration.ofMillis(100);
     private static final Duration FAST = Duration.ofMillis(10);
     private static final Duration SLOW = Duration.ofMillis(200);
+
+    @Test
+    void simultaneousCompletionsAndHealthUpdatesStayWithinBounds() throws Exception {
+        var controller = new AdaptiveConcurrency(3, 9, TARGET);
+        var start = new CountDownLatch(1);
+        var tasks = new ArrayList<Future<?>>();
+        try (var executor = Executors.newVirtualThreadPerTaskExecutor()) {
+            for (int worker = 0; worker < 8; worker++) {
+                int index = worker;
+                tasks.add(
+                        executor.submit(() -> {
+                            start.await();
+                            for (int i = 0; i < 200; i++) {
+                                if (index == 0) {
+                                    controller.healthy(i % 2 == 0);
+                                } else {
+                                    controller.record(index == 1 ? SLOW : FAST, index != 2);
+                                }
+                                assertThat(controller.limit()).isBetween(3, 9);
+                            }
+                            return null;
+                        }));
+            }
+            start.countDown();
+            for (var task : tasks) {
+                task.get();
+            }
+        }
+        // The only health writer finished unhealthy, regardless of completion order.
+        assertThat(controller.limit()).isEqualTo(3);
+    }
 }
