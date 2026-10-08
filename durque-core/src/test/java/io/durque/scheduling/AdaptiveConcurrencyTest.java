@@ -60,4 +60,11 @@ class AdaptiveConcurrencyTest {
                 .isThrownBy(() -> controller.record(Duration.ofNanos(-1), true));
         assertThatIllegalArgumentException().isThrownBy(() -> controller.record(null, true));
     }
+
+    private static void repeat(
+            AdaptiveConcurrency controller, int count, Duration elapsed, boolean success) {
+        for (int i = 0; i < count; i++) {
+            controller.record(elapsed, success);
+        }
+    }
 }
