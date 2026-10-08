@@ -80,6 +80,17 @@ class WorkflowTest {
         assertThatIllegalArgumentException().isThrownBy(() -> Step.named("a", RUN).bucket(name));
     }
 
+    @Test
+    void enforcesNameLengthAndExplicitVersionMetadata() {
+        String limit = "a".repeat(128);
+        var workflow = Workflow.builder(limit, 1).step(Step.named(limit, RUN)).build();
+        assertThat(workflow.step(limit).name()).isEqualTo(limit);
+        assertThatIllegalArgumentException().isThrownBy(() -> Workflow.builder(limit + "a", 1));
+        assertThatIllegalArgumentException().isThrownBy(() -> Workflow.builder("order", 0));
+        assertThatIllegalArgumentException()
+                .isThrownBy(() -> Workflow.builder("order", 1).revision("\t"));
+    }
+
     private static Workflow.Builder workflow(int version) {
         return Workflow.builder("travel", version).step(Step.named("check", RUN));
     }
