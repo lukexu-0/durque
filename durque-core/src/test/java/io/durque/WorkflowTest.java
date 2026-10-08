@@ -51,4 +51,8 @@ class WorkflowTest {
                 .isThrownBy(() -> Step.named("a", RUN).when(name, "yes"));
         assertThatIllegalArgumentException().isThrownBy(() -> Step.named("a", RUN).bucket(name));
     }
+
+    private static Workflow.Builder workflow(int version) {
+        return Workflow.builder("travel", version).step(Step.named("check", RUN));
+    }
 }
