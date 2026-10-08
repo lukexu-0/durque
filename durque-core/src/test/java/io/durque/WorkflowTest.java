@@ -113,6 +113,30 @@ class WorkflowTest {
         assertThat(first.fingerprint()).matches("[0-9a-f]{64}").isEqualTo(second.fingerprint());
     }
 
+    @Test
+    void everyDeclarativeExecutionChangeIdentifiesAnIncompatibleWorker() {
+        String baseline = fingerprint(Step.named("book", RUN));
+        assertThat(baseline)
+                .isNotIn(
+                        fingerprint(Step.named("book", RUN).after("check")),
+                        fingerprint(Step.named("book", RUN).compensate(RUN)),
+                        fingerprint(Step.named("book", RUN).retry(4, Duration.ofSeconds(1))),
+                        fingerprint(Step.named("book", RUN).retry(3, Duration.ZERO)),
+                        fingerprint(Step.named("book", RUN).delay(Duration.ofMillis(1))),
+                        fingerprint(Step.named("book", RUN).speculateAfter(Duration.ofSeconds(1))),
+                        fingerprint(Step.named("book", RUN).bucket("api")),
+                        fingerprint(Step.named("book", RUN).cost(2)),
+                        workflow(1)
+                                .revision("handler-change")
+                                .step(Step.named("book", RUN))
+                                .build()
+                                .fingerprint(),
+                        workflow(2).step(Step.named("book", RUN)).build().fingerprint());
+        assertThat(fingerprint(Step.named("book", RUN).when("check", "ok")))
+                .isNotEqualTo(fingerprint(Step.named("book", RUN).when("check", "no")))
+                .isNotEqualTo(fingerprint(Step.named("book", RUN).after("check")));
+    }
+
     private static String fingerprint(Step.Builder step) {
         return workflow(1).step(step).build().fingerprint();
     }
