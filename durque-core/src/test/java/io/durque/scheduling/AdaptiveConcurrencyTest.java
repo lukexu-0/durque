@@ -28,6 +28,19 @@ class AdaptiveConcurrencyTest {
     }
 
     @Test
+    void targetJitterAndAnIsolatedStragglerDoNotChangeTheLimit() {
+        var controller = new AdaptiveConcurrency(2, 8, TARGET);
+        repeat(controller, 5, FAST, true);
+        assertThat(controller.limit()).isEqualTo(4);
+        controller.record(Duration.ofSeconds(Long.MAX_VALUE), true);
+        for (int i = 0; i < 30; i++) {
+            controller.record(Duration.ofMillis(95), true);
+            controller.record(Duration.ofMillis(105), true);
+            assertThat(controller.limit()).isEqualTo(4);
+        }
+    }
+
+    @Test
     void simultaneousCompletionsAndHealthUpdatesStayWithinBounds() throws Exception {
         var controller = new AdaptiveConcurrency(3, 9, TARGET);
         var start = new CountDownLatch(1);
