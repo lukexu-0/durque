@@ -16,6 +16,18 @@ class AdaptiveConcurrencyTest {
     private static final Duration SLOW = Duration.ofMillis(200);
 
     @Test
+    void sparseSuccessesProbeGraduallyAndRespectTheCeiling() {
+        var controller = new AdaptiveConcurrency(1, 8, TARGET);
+        assertThat(controller.limit()).isOne();
+        controller.record(FAST, true);
+        assertThat(controller.limit()).isOne();
+        controller.record(FAST, true);
+        assertThat(controller.limit()).isEqualTo(2);
+        repeat(controller, 100, FAST, true);
+        assertThat(controller.limit()).isEqualTo(8);
+    }
+
+    @Test
     void simultaneousCompletionsAndHealthUpdatesStayWithinBounds() throws Exception {
         var controller = new AdaptiveConcurrency(3, 9, TARGET);
         var start = new CountDownLatch(1);
