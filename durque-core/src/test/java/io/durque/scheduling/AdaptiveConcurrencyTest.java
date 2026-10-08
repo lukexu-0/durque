@@ -41,6 +41,18 @@ class AdaptiveConcurrencyTest {
     }
 
     @Test
+    void successfulButSlowAttemptsBackOffAndFastAttemptsRecover() {
+        var controller = new AdaptiveConcurrency(2, 8, TARGET);
+        repeat(controller, 100, FAST, true);
+        repeat(controller, 3, SLOW, true);
+        assertThat(controller.limit()).isEqualTo(4);
+        repeat(controller, 30, SLOW, true);
+        assertThat(controller.limit()).isEqualTo(2);
+        repeat(controller, 100, FAST, true);
+        assertThat(controller.limit()).isEqualTo(8);
+    }
+
+    @Test
     void simultaneousCompletionsAndHealthUpdatesStayWithinBounds() throws Exception {
         var controller = new AdaptiveConcurrency(3, 9, TARGET);
         var start = new CountDownLatch(1);
