@@ -91,6 +91,10 @@ class WorkflowTest {
                 .isThrownBy(() -> Workflow.builder("order", 1).revision("\t"));
     }
 
+    private static String fingerprint(Step.Builder step) {
+        return workflow(1).step(step).build().fingerprint();
+    }
+
     private static Workflow.Builder workflow(int version) {
         return Workflow.builder("travel", version).step(Step.named("check", RUN));
     }
