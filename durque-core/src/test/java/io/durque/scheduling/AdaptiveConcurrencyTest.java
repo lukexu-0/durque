@@ -45,4 +45,19 @@ class AdaptiveConcurrencyTest {
         // The only health writer finished unhealthy, regardless of completion order.
         assertThat(controller.limit()).isEqualTo(3);
     }
+
+    @Test
+    void rejectsInvalidBoundsAndDurations() {
+        assertThatIllegalArgumentException()
+                .isThrownBy(() -> new AdaptiveConcurrency(0, 1, TARGET));
+        assertThatIllegalArgumentException()
+                .isThrownBy(() -> new AdaptiveConcurrency(3, 2, TARGET));
+        assertThatIllegalArgumentException()
+                .isThrownBy(() -> new AdaptiveConcurrency(1, 2, Duration.ZERO));
+        assertThatIllegalArgumentException().isThrownBy(() -> new AdaptiveConcurrency(1, 2, null));
+        var controller = new AdaptiveConcurrency(1, 2, TARGET);
+        assertThatIllegalArgumentException()
+                .isThrownBy(() -> controller.record(Duration.ofNanos(-1), true));
+        assertThatIllegalArgumentException().isThrownBy(() -> controller.record(null, true));
+    }
 }
