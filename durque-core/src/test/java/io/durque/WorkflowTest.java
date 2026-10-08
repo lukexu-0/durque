@@ -39,4 +39,16 @@ class WorkflowTest {
                                 .step(Step.named("c", RUN).after("a"))
                                 .build());
     }
+
+    @ParameterizedTest
+    @NullSource
+    @ValueSource(strings = {"", " ", "1step", "_root", "bad/name", "bad name", "é"})
+    void validatesNamesAtEveryGraphBoundary(String name) {
+        assertThatIllegalArgumentException().isThrownBy(() -> Workflow.builder(name, 1));
+        assertThatIllegalArgumentException().isThrownBy(() -> Step.named(name, RUN));
+        assertThatIllegalArgumentException().isThrownBy(() -> Step.named("a", RUN).after(name));
+        assertThatIllegalArgumentException()
+                .isThrownBy(() -> Step.named("a", RUN).when(name, "yes"));
+        assertThatIllegalArgumentException().isThrownBy(() -> Step.named("a", RUN).bucket(name));
+    }
 }
