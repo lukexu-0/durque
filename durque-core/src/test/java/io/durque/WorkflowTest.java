@@ -91,6 +91,28 @@ class WorkflowTest {
                 .isThrownBy(() -> Workflow.builder("order", 1).revision("\t"));
     }
 
+    @Test
+    void declarationOrderAndHandlerIdentityDoNotAffectTheVersion() {
+        var first =
+                Workflow.builder("order", 2)
+                        .revision("build-8")
+                        .step(Step.named("join", RUN).when("z", "accept").after("a"))
+                        .step(Step.named("z", RUN))
+                        .step(Step.named("a", RUN))
+                        .build();
+        var second =
+                Workflow.builder("order", 2)
+                        .revision("build-8")
+                        .step(Step.named("a", context -> StepResult.complete("new code")))
+                        .step(Step.named("z", RUN))
+                        .step(Step.named("join", RUN).after("a", "z").when("z", "accept"))
+                        .build();
+
+        assertThat(first.steps().keySet()).containsExactly("a", "z", "join");
+        assertThat(second.steps().keySet()).containsExactly("a", "z", "join");
+        assertThat(first.fingerprint()).matches("[0-9a-f]{64}").isEqualTo(second.fingerprint());
+    }
+
     private static String fingerprint(Step.Builder step) {
         return workflow(1).step(step).build().fingerprint();
     }
