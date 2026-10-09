@@ -66,6 +66,23 @@ class AdaptiveConcurrencyTest {
     }
 
     @Test
+    void healthOverridesSamplesAndRestorationRequiresFreshEvidence() {
+        var controller = new AdaptiveConcurrency(2, 8, TARGET);
+        repeat(controller, 100, FAST, true);
+        controller.healthy(false);
+        assertThat(controller.limit()).isEqualTo(2);
+        repeat(controller, 100, FAST, true);
+        assertThat(controller.limit()).isEqualTo(2);
+        controller.healthy(true);
+        assertThat(controller.limit()).isEqualTo(2);
+        for (int i = 0; i < 100; i++) {
+            controller.healthy(true);
+            controller.record(FAST, true);
+        }
+        assertThat(controller.limit()).isEqualTo(8);
+    }
+
+    @Test
     void simultaneousCompletionsAndHealthUpdatesStayWithinBounds() throws Exception {
         var controller = new AdaptiveConcurrency(3, 9, TARGET);
         var start = new CountDownLatch(1);
