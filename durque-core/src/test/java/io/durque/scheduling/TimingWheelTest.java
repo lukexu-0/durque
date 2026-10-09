@@ -79,4 +79,16 @@ class TimingWheelTest {
         assertThat(wheel.advance(Instant.MAX.minusNanos(1))).containsExactly("later");
         assertThat(wheel.advance(Instant.MAX)).containsExactly("last");
     }
+
+    private static void checkAdvance(
+            TimingWheel<Integer> wheel, Map<Integer, Instant> pending, Instant now) {
+        var expected =
+                pending.entrySet().stream()
+                        .filter(entry -> !entry.getValue().isAfter(now))
+                        .sorted(Map.Entry.comparingByValue())
+                        .map(Map.Entry::getKey)
+                        .toList();
+        assertThat(wheel.advance(now)).containsExactlyElementsOf(expected);
+        expected.forEach(pending::remove);
+    }
 }
