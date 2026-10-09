@@ -29,4 +29,28 @@ class TimingWheelTest {
         assertThat(wheel.advance(START.plusMillis(262145))).containsExactly(262145);
         assertThat(wheel.size()).isZero();
     }
+
+    @Test
+    void replacesAndCancelsKeysBeforeAndAfterPromotion() {
+        var wheel = new TimingWheel<String>(Duration.ofSeconds(1), START);
+        Instant tie = START.plusSeconds(4100);
+        wheel.schedule("first", tie);
+        wheel.schedule("cancelled", tie);
+        wheel.schedule("moved", tie);
+        wheel.schedule("last", tie);
+        wheel.schedule("moved", START.plusSeconds(1));
+        assertThat(wheel.size()).isEqualTo(4);
+        assertThat(wheel.cancel("cancelled")).isTrue();
+        assertThat(wheel.cancel("cancelled")).isFalse();
+        assertThat(wheel.advance(START.plusSeconds(4096))).containsExactly("moved");
+        assertThat(wheel.cancel("moved")).isFalse();
+
+        wheel.schedule("first", tie);
+        wheel.schedule("deferred", tie.minusMillis(1));
+        assertThat(wheel.advance(tie.minusMillis(2))).isEmpty();
+        wheel.schedule("deferred", tie.plusSeconds(100));
+        assertThat(wheel.advance(tie)).containsExactly("last", "first");
+        assertThat(wheel.cancel("deferred")).isTrue();
+        assertThat(wheel.advance(Instant.MAX)).isEmpty();
+    }
 }
