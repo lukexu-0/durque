@@ -53,4 +53,15 @@ class TimingWheelTest {
         assertThat(wheel.cancel("deferred")).isTrue();
         assertThat(wheel.advance(Instant.MAX)).isEmpty();
     }
+
+    @Test
+    void overdueInsertionsStillRespectTheObservedTimeAfterClockRollback() {
+        var wheel = new TimingWheel<String>(Duration.ofMillis(1), START);
+        wheel.schedule("later", START.plusSeconds(120));
+        assertThat(wheel.advance(START.plusSeconds(60))).isEmpty();
+        wheel.schedule("overdue", START.plusSeconds(40));
+        assertThat(wheel.advance(START.plusSeconds(39))).isEmpty();
+        assertThat(wheel.advance(START.plusSeconds(40))).containsExactly("overdue");
+        assertThat(wheel.advance(START.plusSeconds(120))).containsExactly("later");
+    }
 }
