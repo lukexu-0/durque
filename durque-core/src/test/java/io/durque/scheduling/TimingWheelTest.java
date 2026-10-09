@@ -130,4 +130,21 @@ class TimingWheelTest {
         assertThatIllegalArgumentException().isThrownBy(() -> wheel.schedule("valid", null));
         assertThat(wheel.advance(START)).containsExactly("valid");
     }
+
+    @Test
+    void firesInDeadlineOrderWithoutRoundingToTickBoundaries() {
+        var wheel = new TimingWheel<String>(Duration.ofMillis(10), START);
+        wheel.schedule("after", START.plusMillis(10).plusNanos(1));
+        wheel.schedule("before", START.plusMillis(10).minusNanos(1));
+        wheel.schedule("late", START.minusSeconds(2));
+        wheel.schedule("now", START);
+        wheel.schedule("boundary", START.plusMillis(10));
+
+        assertThat(wheel.advance(START)).containsExactly("late", "now");
+        assertThat(wheel.advance(START.plusMillis(9))).isEmpty();
+        assertThat(wheel.advance(START.plusMillis(10))).containsExactly("before", "boundary");
+        assertThat(wheel.advance(START.plusMillis(10))).isEmpty();
+        assertThat(wheel.advance(START.plusMillis(10).plusNanos(1))).containsExactly("after");
+        assertThat(wheel.size()).isZero();
+    }
 }
