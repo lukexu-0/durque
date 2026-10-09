@@ -64,4 +64,19 @@ class TimingWheelTest {
         assertThat(wheel.advance(START.plusSeconds(40))).containsExactly("overdue");
         assertThat(wheel.advance(START.plusSeconds(120))).containsExactly("later");
     }
+
+    @Test
+    void jumpsAcrossCenturiesAtNanosecondResolutionWithoutOverflow() {
+        var wheel = new TimingWheel<String>(Duration.ofNanos(1), START);
+        wheel.schedule("last", Instant.MAX);
+        wheel.schedule("ancient", Instant.MIN);
+        wheel.schedule("near", START.plusNanos(1));
+        wheel.schedule("far", START.plusNanos(Long.MAX_VALUE));
+        wheel.schedule("later", START.plusNanos(Long.MAX_VALUE).plusNanos(1));
+
+        assertThat(wheel.advance(START.plusNanos(Long.MAX_VALUE)))
+                .containsExactly("ancient", "near", "far");
+        assertThat(wheel.advance(Instant.MAX.minusNanos(1))).containsExactly("later");
+        assertThat(wheel.advance(Instant.MAX)).containsExactly("last");
+    }
 }
