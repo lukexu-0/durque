@@ -118,4 +118,16 @@ class TimingWheelTest {
         assertThat(wheel.advance(now)).containsExactlyElementsOf(expected);
         expected.forEach(pending::remove);
     }
+
+    @Test
+    void rejectsNonPositiveTicksAndInvalidReplacements() {
+        assertThatIllegalArgumentException()
+                .isThrownBy(() -> new TimingWheel<>(Duration.ZERO, START));
+        assertThatIllegalArgumentException()
+                .isThrownBy(() -> new TimingWheel<>(Duration.ofNanos(-1), START));
+        var wheel = new TimingWheel<String>(Duration.ofMillis(1), START);
+        wheel.schedule("valid", START);
+        assertThatIllegalArgumentException().isThrownBy(() -> wheel.schedule("valid", null));
+        assertThat(wheel.advance(START)).containsExactly("valid");
+    }
 }
