@@ -53,6 +53,19 @@ class AdaptiveConcurrencyTest {
     }
 
     @Test
+    void elevatedErrorRateBacksOffEvenWithFastSuccessesBetweenFailures() {
+        var controller = new AdaptiveConcurrency(3, 8, TARGET);
+        repeat(controller, 100, FAST, true);
+        controller.record(FAST, false);
+        assertThat(controller.limit()).isEqualTo(8);
+        controller.record(FAST, true);
+        controller.record(FAST, false);
+        assertThat(controller.limit()).isEqualTo(4);
+        repeat(controller, 30, FAST, false);
+        assertThat(controller.limit()).isEqualTo(3);
+    }
+
+    @Test
     void simultaneousCompletionsAndHealthUpdatesStayWithinBounds() throws Exception {
         var controller = new AdaptiveConcurrency(3, 9, TARGET);
         var start = new CountDownLatch(1);
