@@ -114,6 +114,16 @@ class AdaptiveConcurrencyTest {
     }
 
     @Test
+    void fixedConcurrencyRemainsFixedAcrossAllSignals() {
+        var controller = new AdaptiveConcurrency(4, 4, TARGET);
+        repeat(controller, 100, Duration.ZERO, true);
+        assertThat(controller.limit()).isEqualTo(4);
+        repeat(controller, 100, SLOW, false);
+        controller.healthy(false);
+        assertThat(controller.limit()).isEqualTo(4);
+    }
+
+    @Test
     void rejectsInvalidBoundsAndDurations() {
         assertThatIllegalArgumentException()
                 .isThrownBy(() -> new AdaptiveConcurrency(0, 1, TARGET));
