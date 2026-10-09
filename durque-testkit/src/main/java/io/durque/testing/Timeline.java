@@ -9,6 +9,14 @@ import java.util.TreeSet;
 
 /** Link changes precede work; dispatch sees every event at the current instant. */
 final class Timeline implements InstantSource {
+    enum Phase {
+        LINK,
+        RECONCILE,
+        WORK,
+        DISPATCH
+    }
+
+    record Ticket(Instant time, Phase phase, long tie, long sequence, Runnable task) {}
     private final Random random;
     private long sequence;
     private Instant now = Instant.EPOCH;
