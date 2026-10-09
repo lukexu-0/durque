@@ -80,6 +80,33 @@ class TimingWheelTest {
         assertThat(wheel.advance(Instant.MAX)).containsExactly("last");
     }
 
+    @Test
+    void matchesAnOrderedScanOfLiveDeadlines() {
+        var wheel = new TimingWheel<Integer>(Duration.ofNanos(13), START);
+        var pending = new LinkedHashMap<Integer, Instant>();
+        var random = new Random(0xD047E);
+        Instant now = START;
+        for (int i = 0; i < 10_000; i++) {
+            int key = random.nextInt(128);
+            switch (random.nextInt(5)) {
+                case 0, 1, 2 -> {
+                    Instant deadline =
+                            now.plusNanos(random.nextLong(-25, 1L << random.nextInt(1, 31)));
+                    pending.remove(key);
+                    pending.put(key, deadline);
+                    wheel.schedule(key, deadline);
+                }
+                case 3 -> assertThat(wheel.cancel(key)).isEqualTo(pending.remove(key) != null);
+                default -> {
+                    now = now.plusNanos(random.nextLong(-25, 1L << random.nextInt(1, 28)));
+                    checkAdvance(wheel, pending, now);
+                }
+            }
+            assertThat(wheel.size()).isEqualTo(pending.size());
+        }
+        checkAdvance(wheel, pending, Instant.MAX);
+    }
+
     private static void checkAdvance(
             TimingWheel<Integer> wheel, Map<Integer, Instant> pending, Instant now) {
         var expected =
