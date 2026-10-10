@@ -17,6 +17,13 @@ final class Timeline implements InstantSource {
     }
 
     record Ticket(Instant time, Phase phase, long tie, long sequence, Runnable task) {}
+
+    private final TreeSet<Ticket> queue =
+            new TreeSet<>(
+                    Comparator.comparing(Ticket::time)
+                            .thenComparing(Ticket::phase)
+                            .thenComparingLong(Ticket::tie)
+                            .thenComparingLong(Ticket::sequence));
     private final Random random;
     private long sequence;
     private Instant now = Instant.EPOCH;
