@@ -36,4 +36,16 @@ final class Timeline implements InstantSource {
     public Instant instant() {
         return now;
     }
+
+    Ticket schedule(Duration delay, Phase phase, Runnable task) {
+        Ticket ticket = new Ticket(now.plus(delay), phase, random.nextLong(), sequence++, task);
+        queue.add(ticket);
+        return ticket;
+    }
+
+    void cancel(Ticket ticket) {
+        if (ticket != null) {
+            queue.remove(ticket);
+        }
+    }
 }
