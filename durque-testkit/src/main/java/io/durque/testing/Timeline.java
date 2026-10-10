@@ -27,4 +27,13 @@ final class Timeline implements InstantSource {
     private final Random random;
     private long sequence;
     private Instant now = Instant.EPOCH;
+
+    Timeline(long seed) {
+        random = new Random(seed);
+    }
+
+    @Override
+    public Instant instant() {
+        return now;
+    }
 }
