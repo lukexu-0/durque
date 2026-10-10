@@ -48,4 +48,15 @@ final class Timeline implements InstantSource {
             queue.remove(ticket);
         }
     }
+
+    void advance(Instant until) {
+        while (!queue.isEmpty() && (until == null || !queue.first().time().isAfter(until))) {
+            Ticket next = queue.removeFirst();
+            now = next.time();
+            next.task().run();
+        }
+        if (until != null) {
+            now = until;
+        }
+    }
 }
