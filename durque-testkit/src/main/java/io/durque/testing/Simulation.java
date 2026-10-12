@@ -53,6 +53,27 @@ public final class Simulation {
             boolean speculative,
             boolean compensating) {}
 
+    public enum Kind {
+        STARTED,
+        CHECKPOINTED,
+        FINISHED,
+        DEFERRED,
+        COMMITTED,
+        FAILED,
+        EXPIRED,
+        REVOKED,
+        RETRY,
+        STALE,
+        DUPLICATE,
+        CRASH,
+        RESTART,
+        PARTITION,
+        HEAL,
+        DATABASE_DOWN,
+        DATABASE_UP,
+        RUN_STATUS
+    }
+
     private final Timeline time;
     private final UUID runId;
     private final Worker[] workers;
