@@ -103,6 +103,19 @@ public final class Simulation {
     private String input;
     private RunStatus status = RunStatus.RUNNING;
 
+    /** Workers are numbered from zero; each can run one action at a time. */
+    public Simulation(long seed, int workers) {
+        if (workers < 1) {
+            throw new IllegalArgumentException("At least one worker is required");
+        }
+        time = new Timeline(seed);
+        runId = new UUID(0, seed);
+        this.workers = new Worker[workers];
+        for (int id = 0; id < workers; id++) {
+            this.workers[id] = new Worker(id);
+        }
+    }
+
     private final class Execution {
         private final Worker worker;
         private final Attempt attempt;
