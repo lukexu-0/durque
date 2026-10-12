@@ -124,6 +124,16 @@ public final class Simulation {
         return Map.copyOf(steps);
     }
 
+    public List<Event> history() {
+        return List.copyOf(history);
+    }
+
+    private void configuring() {
+        if (workflow != null) {
+            throw new IllegalStateException("Simulation already started");
+        }
+    }
+
     private final class Execution {
         private final Worker worker;
         private final Attempt attempt;
