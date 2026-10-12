@@ -157,6 +157,13 @@ public final class Simulation {
         }
     }
 
+    private static Duration nonnegative(Duration duration) {
+        if (duration.isNegative()) {
+            throw new IllegalArgumentException("Duration must be nonnegative");
+        }
+        return duration;
+    }
+
     private final class Execution {
         private final Worker worker;
         private final Attempt attempt;
