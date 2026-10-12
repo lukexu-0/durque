@@ -182,6 +182,19 @@ public final class Simulation {
         history.add(new Event(time.instant(), kind, job == null ? null : job.attempt, detail));
     }
 
+    private void revoke(String name) {
+        time.cancel(timers.remove(name));
+        ready.remove(name);
+        for (Iterator<Execution> it = active.iterator(); it.hasNext(); ) {
+            Execution job = it.next();
+            if (job.attempt.step().equals(name)) {
+                it.remove();
+                time.cancel(job.expiry);
+                record(Kind.REVOKED, job, null);
+            }
+        }
+    }
+
     private final class Execution {
         private final Worker worker;
         private final Attempt attempt;
