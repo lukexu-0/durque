@@ -151,6 +151,13 @@ public final class Simulation {
         return this;
     }
 
+    /** Replay each delivered result once, without invoking the action again. */
+    public Simulation duplicateAfter(Duration delay) {
+        configuring();
+        duplicateDelay = nonnegative(delay);
+        return this;
+    }
+
     private void configuring() {
         if (workflow != null) {
             throw new IllegalStateException("Simulation already started");
