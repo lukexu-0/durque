@@ -224,4 +224,12 @@ public final class Simulation {
             return outages == 0 && partitions == 0 && crashes == 0;
         }
     }
+
+    private static final class UnsupportedEffect extends UnsupportedOperationException {
+        private static final long serialVersionUID = 1L;
+
+        UnsupportedEffect() {
+            super("Simulation does not execute SQL effects; run the workflow with PostgreSQL");
+        }
+    }
 }
