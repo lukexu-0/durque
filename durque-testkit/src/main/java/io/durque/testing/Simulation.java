@@ -128,6 +128,15 @@ public final class Simulation {
         return List.copyOf(history);
     }
 
+    public Simulation lease(Duration duration) {
+        configuring();
+        if (duration.compareTo(Duration.ofMillis(3)) < 0) {
+            throw new IllegalArgumentException("Lease must be at least 3ms");
+        }
+        lease = duration;
+        return this;
+    }
+
     private void configuring() {
         if (workflow != null) {
             throw new IllegalStateException("Simulation already started");
