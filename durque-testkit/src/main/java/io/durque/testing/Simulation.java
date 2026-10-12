@@ -203,6 +203,11 @@ public final class Simulation {
         private Timeline.Ticket completion;
         private StepResult result;
         private String error;
+
+        Execution(Worker worker, Attempt attempt) {
+            this.worker = worker;
+            this.attempt = attempt;
+        }
     }
 
     private final class Worker {
