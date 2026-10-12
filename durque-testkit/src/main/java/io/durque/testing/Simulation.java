@@ -171,6 +171,13 @@ public final class Simulation {
         return duration;
     }
 
+    private Worker worker(int id) {
+        if (id < 0 || id >= workers.length) {
+            throw new IllegalArgumentException("Unknown worker: " + id);
+        }
+        return workers[id];
+    }
+
     private final class Execution {
         private final Worker worker;
         private final Attempt attempt;
