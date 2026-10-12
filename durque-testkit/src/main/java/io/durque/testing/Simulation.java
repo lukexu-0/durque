@@ -178,6 +178,10 @@ public final class Simulation {
         return workers[id];
     }
 
+    private void record(Kind kind, Execution job, String detail) {
+        history.add(new Event(time.instant(), kind, job == null ? null : job.attempt, detail));
+    }
+
     private final class Execution {
         private final Worker worker;
         private final Attempt attempt;
