@@ -215,5 +215,13 @@ public final class Simulation {
         private int partitions;
         private int crashes;
         private Execution current;
+
+        Worker(int id) {
+            this.id = id;
+        }
+
+        boolean connected() {
+            return outages == 0 && partitions == 0 && crashes == 0;
+        }
     }
 }
