@@ -74,6 +74,12 @@ public final class Simulation {
         RUN_STATUS
     }
 
+    /**
+     * For infrastructure and run events, attempt is null and detail identifies the worker or
+     * status.
+     */
+    public record Event(Instant at, Kind kind, Attempt attempt, String detail) {}
+
     private final Timeline time;
     private final UUID runId;
     private final Worker[] workers;
