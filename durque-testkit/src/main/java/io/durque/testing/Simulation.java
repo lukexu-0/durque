@@ -137,6 +137,13 @@ public final class Simulation {
         return this;
     }
 
+    /** Virtual time between invocation and result delivery, including failed actions. */
+    public Simulation latency(Function<Attempt, Duration> duration) {
+        configuring();
+        latency = Objects.requireNonNull(duration);
+        return this;
+    }
+
     private void configuring() {
         if (workflow != null) {
             throw new IllegalStateException("Simulation already started");
