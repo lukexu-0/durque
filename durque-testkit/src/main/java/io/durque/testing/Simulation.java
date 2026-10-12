@@ -144,6 +144,13 @@ public final class Simulation {
         return this;
     }
 
+    /** Fail selected attempts instead of invoking their action. */
+    public Simulation failWhen(Predicate<Attempt> predicate) {
+        configuring();
+        failures = Objects.requireNonNull(predicate);
+        return this;
+    }
+
     private void configuring() {
         if (workflow != null) {
             throw new IllegalStateException("Simulation already started");
