@@ -45,6 +45,13 @@ import java.util.function.Predicate;
  * token buckets. Any SQL effect other than {@link SqlEffect#NONE} is unsupported.
  */
 public final class Simulation {
+    public record Attempt(
+            String step,
+            int round,
+            long fence,
+            int worker,
+            boolean speculative,
+            boolean compensating) {}
 
     private final Timeline time;
     private final UUID runId;
