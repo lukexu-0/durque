@@ -1,0 +1,88 @@
+package io.durque.testing;
+
+import static io.durque.testing.Timeline.Phase.DISPATCH;
+import static io.durque.testing.Timeline.Phase.LINK;
+import static io.durque.testing.Timeline.Phase.RECONCILE;
+import static io.durque.testing.Timeline.Phase.WORK;
+
+import io.durque.Action;
+import io.durque.Planner;
+import io.durque.RunStatus;
+import io.durque.SqlEffect;
+import io.durque.Step;
+import io.durque.StepContext;
+import io.durque.StepResult;
+import io.durque.StepStatus;
+import io.durque.StepView;
+import io.durque.Workflow;
+import java.time.Duration;
+import java.time.Instant;
+import java.time.InstantSource;
+import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.Iterator;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Set;
+import java.util.UUID;
+import java.util.function.Consumer;
+import java.util.function.Function;
+import java.util.function.Predicate;
+
+/**
+ * Single-threaded, single-run simulation. Configure the workers, start a workflow, then advance
+ * virtual time or drain the schedule. Pass {@link #clock()} to time-dependent handlers. Replay
+ * requires the same seed, calls and deterministic handlers; no threads or wall clock are
+ * controlled.
+ *
+ * <p>Actions and pure checkpoints run synchronously at claim. Their results race for commit after
+ * the configured latency. The simulator models leases, not database transactions, tenant quotas or
+ * token buckets. Any SQL effect other than {@link SqlEffect#NONE} is unsupported.
+ */
+public final class Simulation {
+
+    private final Timeline time;
+    private final UUID runId;
+    private final Worker[] workers;
+    private final List<Event> history = new ArrayList<>();
+    private final Map<String, StepView> steps = new LinkedHashMap<>();
+    private final Map<String, Set<String>> checkpoints = new HashMap<>();
+    private final Map<String, Timeline.Ticket> timers = new HashMap<>();
+    private final ArrayDeque<String> ready = new ArrayDeque<>();
+    private final Set<Execution> active = new LinkedHashSet<>();
+    private final List<Execution> delayedDuplicates = new ArrayList<>();
+    private Timeline.Ticket dispatch;
+    private boolean linkUpdatePending;
+    private boolean driving;
+    private long fence;
+    private int outages;
+    private Duration lease = Duration.ofSeconds(30);
+    private Function<Attempt, Duration> latency = attempt -> Duration.ofMillis(1);
+    private Predicate<Attempt> failures = attempt -> false;
+    private Duration duplicateDelay;
+    private Workflow workflow;
+    private String input;
+    private RunStatus status = RunStatus.RUNNING;
+
+    private final class Execution {
+        private final Worker worker;
+        private final Attempt attempt;
+        private Instant renewed = time.instant();
+        private Timeline.Ticket expiry;
+        private Timeline.Ticket completion;
+        private StepResult result;
+        private String error;
+    }
+
+    private final class Worker {
+        private final int id;
+        private int partitions;
+        private int crashes;
+        private Execution current;
+    }
+}
