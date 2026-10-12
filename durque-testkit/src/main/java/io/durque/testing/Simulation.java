@@ -116,6 +116,14 @@ public final class Simulation {
         }
     }
 
+    public InstantSource clock() {
+        return time;
+    }
+
+    public Map<String, StepView> steps() {
+        return Map.copyOf(steps);
+    }
+
     private final class Execution {
         private final Worker worker;
         private final Attempt attempt;
