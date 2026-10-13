@@ -208,6 +208,38 @@ public final class Simulation {
             this.worker = worker;
             this.attempt = attempt;
         }
+
+        void checkpoint(String progress, SqlEffect effect) {
+            if (worker.current != this
+                    || !active.contains(this)
+                    || result != null
+                    || error != null) {
+                throw new IllegalStateException("Checkpoint outside action invocation");
+            }
+            String name = attempt.step();
+            if (workflow.step(name).speculateAfter() != null) {
+                throw new IllegalStateException("Speculation and checkpoints cannot be combined");
+            }
+            if (effect != SqlEffect.NONE) {
+                throw new UnsupportedEffect();
+            }
+            if (!checkpoints.computeIfAbsent(name, key -> new HashSet<>()).add(progress)) {
+                return;
+            }
+            StepView old = steps.get(name);
+            steps.put(
+                    name,
+                    new StepView(
+                            name,
+                            old.status(),
+                            old.attempt(),
+                            old.output(),
+                            old.route(),
+                            progress,
+                            null,
+                            null));
+            record(Kind.CHECKPOINTED, this, progress);
+        }
     }
 
     private final class Worker {
