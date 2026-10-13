@@ -302,6 +302,22 @@ public final class Simulation {
         }
     }
 
+    private void enqueue(StepView old, StepStatus next, String error, Duration delay) {
+        boolean retry = error != null;
+        steps.put(
+                old.name(),
+                new StepView(
+                        old.name(),
+                        next,
+                        retry ? old.attempt() : 0,
+                        old.output(),
+                        old.route(),
+                        retry ? old.checkpoint() : null,
+                        error,
+                        time.instant().plus(delay)));
+        schedule(old.name(), delay);
+    }
+
     private void revoke(String name) {
         time.cancel(timers.remove(name));
         ready.remove(name);
