@@ -269,6 +269,39 @@ public final class Simulation {
         history.add(new Event(time.instant(), kind, job == null ? null : job.attempt, detail));
     }
 
+    private void plan() {
+        Planner.Plan plan = Planner.advance(workflow, status, steps);
+        if (status != plan.status()) {
+            status = plan.status();
+            record(Kind.RUN_STATUS, null, status.name());
+        }
+        for (var change : plan.changes().entrySet()) {
+            String name = change.getKey();
+            StepStatus next = change.getValue();
+            StepView old = steps.get(name);
+            if (next == StepStatus.READY || next == StepStatus.COMPENSATION_READY) {
+                Duration delay =
+                        next == StepStatus.READY ? workflow.step(name).delay() : Duration.ZERO;
+                enqueue(old, next, null, delay);
+            } else {
+                if (next == StepStatus.CANCELLED) {
+                    revoke(name);
+                }
+                steps.put(
+                        name,
+                        new StepView(
+                                name,
+                                next,
+                                old.attempt(),
+                                old.output(),
+                                old.route(),
+                                old.checkpoint(),
+                                old.error(),
+                                null));
+            }
+        }
+    }
+
     private void revoke(String name) {
         time.cancel(timers.remove(name));
         ready.remove(name);
