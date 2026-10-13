@@ -296,6 +296,42 @@ public final class Simulation {
             this.attempt = attempt;
         }
 
+        void invoke(Step step, StepView old) {
+            Map<String, String> outputs = new LinkedHashMap<>();
+            for (String dependency : step.dependencies()) {
+                String value = steps.get(dependency).output();
+                if (value != null) {
+                    outputs.put(dependency, value);
+                }
+            }
+            if (attempt.compensating()) {
+                outputs.put(step.name(), old.output());
+            }
+            Action action = attempt.compensating() ? step.compensation() : step.action();
+            StepContext context =
+                    new StepContext(
+                            runId,
+                            "simulation",
+                            input,
+                            step.name(),
+                            attempt.round(),
+                            attempt.fence(),
+                            attempt.compensating(),
+                            outputs,
+                            old.checkpoint(),
+                            this::checkpoint);
+            try {
+                result = Objects.requireNonNull(action.run(context), "Action returned null");
+            } catch (UnsupportedEffect e) {
+                throw e;
+            } catch (Exception e) {
+                error = e.toString();
+            }
+            if (result != null && result.effect() != SqlEffect.NONE) {
+                throw new UnsupportedEffect();
+            }
+        }
+
         void checkpoint(String progress, SqlEffect effect) {
             if (worker.current != this
                     || !active.contains(this)
