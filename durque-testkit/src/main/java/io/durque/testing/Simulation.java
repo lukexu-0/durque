@@ -193,6 +193,19 @@ public final class Simulation {
                 });
     }
 
+    /** Suspend claims, result writes, heartbeats and lease reconciliation on every worker. */
+    public Simulation databaseDown(Duration after, Duration downtime) {
+        return fault(
+                after,
+                downtime,
+                down -> {
+                    outages += down ? 1 : -1;
+                    if (down || outages == 0) {
+                        record(down ? Kind.DATABASE_DOWN : Kind.DATABASE_UP, null, null);
+                    }
+                });
+    }
+
     private void configuring() {
         if (workflow != null) {
             throw new IllegalStateException("Simulation already started");
