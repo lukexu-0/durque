@@ -413,6 +413,37 @@ public final class Simulation {
             record(Kind.CHECKPOINTED, this, progress);
         }
 
+        void accept() {
+            if (!active.remove(this)) {
+                record(Kind.STALE, this, null);
+                return;
+            }
+            time.cancel(expiry);
+            if (error != null) {
+                fail(Kind.FAILED, error);
+                return;
+            }
+            String name = attempt.step();
+            StepView old = steps.get(name);
+            boolean undo = attempt.compensating();
+            StepStatus done = undo ? StepStatus.COMPENSATED : StepStatus.SUCCEEDED;
+            checkpoints.remove(name);
+            steps.put(
+                    name,
+                    new StepView(
+                            name,
+                            done,
+                            attempt.round(),
+                            undo ? old.output() : result.output(),
+                            undo ? old.route() : result.route(),
+                            old.checkpoint(),
+                            null,
+                            null));
+            record(Kind.COMMITTED, this, result.output());
+            revoke(name);
+            plan();
+        }
+
         void fail(Kind kind, String reason) {
             record(kind, this, reason);
             String name = attempt.step();
