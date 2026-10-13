@@ -179,6 +179,20 @@ public final class Simulation {
                 });
     }
 
+    /** Disconnect a worker. A finished action can deliver its result only after the link heals. */
+    public Simulation partition(int worker, Duration after, Duration downtime) {
+        Worker target = worker(worker);
+        return fault(
+                after,
+                downtime,
+                down -> {
+                    target.partitions += down ? 1 : -1;
+                    if (down || target.partitions == 0) {
+                        record(down ? Kind.PARTITION : Kind.HEAL, null, Integer.toString(worker));
+                    }
+                });
+    }
+
     private void configuring() {
         if (workflow != null) {
             throw new IllegalStateException("Simulation already started");
