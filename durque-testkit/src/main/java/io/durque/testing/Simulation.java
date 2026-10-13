@@ -158,6 +158,27 @@ public final class Simulation {
         return this;
     }
 
+    /**
+     * Kill a worker, dropping its pending result. All fault offsets are relative to the current
+     * time.
+     */
+    public Simulation crash(int worker, Duration after, Duration downtime) {
+        Worker target = worker(worker);
+        return fault(
+                after,
+                downtime,
+                down -> {
+                    target.crashes += down ? 1 : -1;
+                    if (down && target.current != null) {
+                        time.cancel(target.current.completion);
+                        target.current = null;
+                    }
+                    if (down || target.crashes == 0) {
+                        record(down ? Kind.CRASH : Kind.RESTART, null, Integer.toString(worker));
+                    }
+                });
+    }
+
     private void configuring() {
         if (workflow != null) {
             throw new IllegalStateException("Simulation already started");
