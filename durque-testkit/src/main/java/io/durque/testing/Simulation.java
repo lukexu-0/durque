@@ -412,6 +412,39 @@ public final class Simulation {
                             null));
             record(Kind.CHECKPOINTED, this, progress);
         }
+
+        void fail(Kind kind, String reason) {
+            record(kind, this, reason);
+            String name = attempt.step();
+            if (active.stream().anyMatch(job -> job.attempt.step().equals(name))) {
+                return;
+            }
+            revoke(name);
+            StepView old = steps.get(name);
+            Step step = workflow.step(name);
+            if (attempt.round() < step.maxAttempts()) {
+                Duration delay = step.backoff(attempt.round());
+                StepStatus next =
+                        attempt.compensating() ? StepStatus.COMPENSATION_READY : StepStatus.READY;
+                enqueue(old, next, reason, delay);
+                record(Kind.RETRY, this, delay.toString());
+            } else {
+                StepStatus failed =
+                        attempt.compensating() ? StepStatus.COMPENSATION_FAILED : StepStatus.FAILED;
+                steps.put(
+                        name,
+                        new StepView(
+                                name,
+                                failed,
+                                old.attempt(),
+                                old.output(),
+                                old.route(),
+                                old.checkpoint(),
+                                reason,
+                                null));
+                plan();
+            }
+        }
     }
 
     private final class Worker {
