@@ -224,6 +224,22 @@ public final class Simulation {
         return drive(time.instant().plus(nonnegative(elapsed)));
     }
 
+    private RunStatus drive(Instant until) {
+        if (workflow == null) {
+            throw new IllegalStateException("Start a workflow first");
+        }
+        if (driving) {
+            throw new IllegalStateException("Cannot advance time from a callback");
+        }
+        driving = true;
+        try {
+            time.advance(until);
+            return status;
+        } finally {
+            driving = false;
+        }
+    }
+
     private void configuring() {
         if (workflow != null) {
             throw new IllegalStateException("Simulation already started");
