@@ -224,6 +224,11 @@ public final class Simulation {
         return drive(time.instant().plus(nonnegative(elapsed)));
     }
 
+    /** Drain all events, including late and duplicate deliveries after the run terminates. */
+    public RunStatus run() {
+        return drive(null);
+    }
+
     private RunStatus drive(Instant until) {
         if (workflow == null) {
             throw new IllegalStateException("Start a workflow first");
