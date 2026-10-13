@@ -206,6 +206,19 @@ public final class Simulation {
                 });
     }
 
+    public Simulation start(Workflow workflow, String input) {
+        configuring();
+        this.input = Objects.requireNonNull(input);
+        this.workflow = Objects.requireNonNull(workflow);
+        for (String name : workflow.steps().keySet()) {
+            steps.put(
+                    name, new StepView(name, StepStatus.WAITING, 0, null, null, null, null, null));
+        }
+        record(Kind.RUN_STATUS, null, status.name());
+        plan();
+        return this;
+    }
+
     private void configuring() {
         if (workflow != null) {
             throw new IllegalStateException("Simulation already started");
