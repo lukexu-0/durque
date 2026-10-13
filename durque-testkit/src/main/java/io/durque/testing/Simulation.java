@@ -219,6 +219,11 @@ public final class Simulation {
         return this;
     }
 
+    /** Process all events through the target instant, including events at the current instant. */
+    public RunStatus advance(Duration elapsed) {
+        return drive(time.instant().plus(nonnegative(elapsed)));
+    }
+
     private void configuring() {
         if (workflow != null) {
             throw new IllegalStateException("Simulation already started");
