@@ -413,6 +413,11 @@ public final class Simulation {
             record(Kind.CHECKPOINTED, this, progress);
         }
 
+        void duplicate() {
+            record(Kind.DUPLICATE, this, null);
+            accept();
+        }
+
         void accept() {
             if (!active.remove(this)) {
                 record(Kind.STALE, this, null);
@@ -474,6 +479,12 @@ public final class Simulation {
                                 reason,
                                 null));
                 plan();
+            }
+        }
+
+        void expire() {
+            if (outages == 0 && active.remove(this)) {
+                fail(Kind.EXPIRED, "Lease expired");
             }
         }
     }
