@@ -620,6 +620,15 @@ public final class Simulation {
         }
     }
 
+    private void changeLink(Consumer<Boolean> update, boolean down) {
+        update.accept(down);
+        // Adjacent fault intervals must not briefly reconnect a worker at their shared boundary.
+        if (!linkUpdatePending) {
+            linkUpdatePending = true;
+            time.schedule(Duration.ZERO, RECONCILE, this::linksChanged);
+        }
+    }
+
     private static final class UnsupportedEffect extends UnsupportedOperationException {
         private static final long serialVersionUID = 1L;
 
