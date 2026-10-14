@@ -578,6 +578,26 @@ public final class Simulation {
             }
         }
 
+        // Collapse healthy heartbeat ticks. On disconnection only the last renewal strictly before
+        // the link event matters. Healing renews immediately, but never at or beyond the deadline.
+        void linkChanged() {
+            if (expiry != null && !time.instant().isBefore(expiry.time())) {
+                expire();
+            } else if (worker.current == this && worker.connected()) {
+                if (expiry != null) {
+                    time.cancel(expiry);
+                    expiry = null;
+                    renewed = time.instant();
+                }
+            } else if (expiry == null) {
+                Duration interval = lease.dividedBy(3);
+                Duration elapsed = Duration.between(renewed, time.instant());
+                long ticks = elapsed.isZero() ? 0 : elapsed.minusNanos(1).dividedBy(interval);
+                Duration remaining = interval.multipliedBy(ticks).plus(lease).minus(elapsed);
+                expiry = time.schedule(remaining, WORK, this::expire);
+            }
+        }
+
         void expire() {
             if (outages == 0 && active.remove(this)) {
                 fail(Kind.EXPIRED, "Lease expired");
