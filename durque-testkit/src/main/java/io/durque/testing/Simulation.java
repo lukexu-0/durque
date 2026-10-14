@@ -331,6 +331,18 @@ public final class Simulation {
                         }));
     }
 
+    private void dispatch() {
+        dispatch = null;
+        for (Worker worker : workers) {
+            if (ready.isEmpty() || outages != 0) {
+                break;
+            }
+            if (worker.connected() && worker.current == null) {
+                claim(worker, ready.removeFirst());
+            }
+        }
+    }
+
     private void claim(Worker worker, String name) {
         StepView old = steps.get(name);
         Step step = workflow.step(name);
