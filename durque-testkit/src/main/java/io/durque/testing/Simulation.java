@@ -331,6 +331,43 @@ public final class Simulation {
                         }));
     }
 
+    private void claim(Worker worker, String name) {
+        StepView old = steps.get(name);
+        Step step = workflow.step(name);
+        boolean hedge = old.status() == StepStatus.RUNNING;
+        boolean undo = old.status() == StepStatus.COMPENSATION_READY;
+        int round = hedge ? old.attempt() : old.attempt() + 1;
+        Attempt attempt = new Attempt(name, round, ++fence, worker.id, hedge, undo);
+        if (!hedge) {
+            StepStatus running = undo ? StepStatus.COMPENSATING : StepStatus.RUNNING;
+            steps.put(
+                    name,
+                    new StepView(
+                            name,
+                            running,
+                            round,
+                            old.output(),
+                            old.route(),
+                            old.checkpoint(),
+                            null,
+                            null));
+            if (!undo && step.speculateAfter() != null) {
+                schedule(name, step.speculateAfter());
+            }
+        }
+        Execution job = new Execution(worker, attempt);
+        active.add(job);
+        worker.current = job;
+        record(Kind.STARTED, job, null);
+        Duration delay = nonnegative(latency.apply(attempt));
+        if (failures.test(attempt)) {
+            job.error = "Injected failure";
+        } else {
+            job.invoke(step, old);
+        }
+        job.completion = time.schedule(delay, WORK, job::finish);
+    }
+
     private void revoke(String name) {
         time.cancel(timers.remove(name));
         ready.remove(name);
