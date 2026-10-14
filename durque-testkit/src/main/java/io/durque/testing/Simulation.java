@@ -318,6 +318,19 @@ public final class Simulation {
         schedule(old.name(), delay);
     }
 
+    private void schedule(String name, Duration delay) {
+        timers.put(
+                name,
+                time.schedule(
+                        delay,
+                        WORK,
+                        () -> {
+                            timers.remove(name);
+                            ready.addLast(name);
+                            wake();
+                        }));
+    }
+
     private void revoke(String name) {
         time.cancel(timers.remove(name));
         ready.remove(name);
