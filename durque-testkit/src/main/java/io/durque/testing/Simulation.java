@@ -481,6 +481,24 @@ public final class Simulation {
             record(Kind.CHECKPOINTED, this, progress);
         }
 
+        void deliver() {
+            worker.current = null;
+            accept();
+            if (duplicateDelay != null) {
+                time.schedule(
+                        duplicateDelay,
+                        WORK,
+                        () -> {
+                            if (outages == 0) {
+                                duplicate();
+                            } else {
+                                delayedDuplicates.add(this);
+                            }
+                        });
+            }
+            wake();
+        }
+
         void duplicate() {
             record(Kind.DUPLICATE, this, null);
             accept();
