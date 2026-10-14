@@ -331,6 +331,12 @@ public final class Simulation {
                         }));
     }
 
+    private void wake() {
+        if (dispatch == null && outages == 0 && !ready.isEmpty()) {
+            dispatch = time.schedule(Duration.ZERO, DISPATCH, this::dispatch);
+        }
+    }
+
     private void dispatch() {
         dispatch = null;
         for (Worker worker : workers) {
