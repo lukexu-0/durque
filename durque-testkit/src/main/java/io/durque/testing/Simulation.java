@@ -620,6 +620,16 @@ public final class Simulation {
         }
     }
 
+    private Simulation fault(Duration after, Duration downtime, Consumer<Boolean> update) {
+        if (!downtime.isPositive()) {
+            throw new IllegalArgumentException("Fault duration must be positive");
+        }
+        Duration end = nonnegative(after).plus(downtime);
+        time.schedule(after, LINK, () -> changeLink(update, true));
+        time.schedule(end, LINK, () -> changeLink(update, false));
+        return this;
+    }
+
     private void changeLink(Consumer<Boolean> update, boolean down) {
         update.accept(down);
         // Adjacent fault intervals must not briefly reconnect a worker at their shared boundary.
