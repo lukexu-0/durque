@@ -639,6 +639,28 @@ public final class Simulation {
         }
     }
 
+    private void linksChanged() {
+        linkUpdatePending = false;
+        // Expiration can revoke other leases or advance the saga before a buffered reply arrives.
+        for (Execution job : List.copyOf(active)) {
+            if (active.contains(job)) {
+                job.linkChanged();
+            }
+        }
+        if (outages == 0) {
+            for (Worker worker : workers) {
+                if (worker.connected()
+                        && worker.current != null
+                        && worker.current.completion == null) {
+                    time.schedule(Duration.ZERO, WORK, worker.current::deliver);
+                }
+            }
+            delayedDuplicates.forEach(Execution::duplicate);
+            delayedDuplicates.clear();
+            wake();
+        }
+    }
+
     private static final class UnsupportedEffect extends UnsupportedOperationException {
         private static final long serialVersionUID = 1L;
 
