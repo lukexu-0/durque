@@ -481,6 +481,16 @@ public final class Simulation {
             record(Kind.CHECKPOINTED, this, progress);
         }
 
+        void finish() {
+            record(Kind.FINISHED, this, error);
+            completion = null;
+            if (worker.connected()) {
+                deliver();
+            } else {
+                record(Kind.DEFERRED, this, null);
+            }
+        }
+
         void deliver() {
             worker.current = null;
             accept();
