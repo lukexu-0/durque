@@ -136,6 +136,22 @@ class SimulationTest {
                 .containsExactly(Instant.EPOCH.plusSeconds(3));
     }
 
+    @Test
+    void adjacentFailuresDoNotCreateAWindowForAnEarlyCommit() {
+        Simulation sim =
+                new Simulation(12, 1)
+                        .latency(attempt -> Duration.ofMillis(750))
+                        .databaseDown(Duration.ofMillis(500), Duration.ofMillis(500))
+                        .partition(0, SECOND, SECOND)
+                        .start(retryable(), "");
+        assertThat(sim.advance(SECOND)).isEqualTo(RunStatus.RUNNING);
+        assertThat(sim.run()).isEqualTo(RunStatus.SUCCEEDED);
+        assertThat(sim.steps().get("fetch").output()).isEqualTo("round 1");
+        assertThat(events(sim, Kind.COMMITTED))
+                .extracting(Event::at)
+                .containsExactly(Instant.EPOCH.plusSeconds(2));
+    }
+
     private static Workflow retryable() {
         return Workflow.builder("request", 1)
                 .step(
