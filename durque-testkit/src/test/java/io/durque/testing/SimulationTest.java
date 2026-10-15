@@ -284,6 +284,33 @@ class SimulationTest {
     }
 
     @Test
+    void duplicateFailuresCannotConsumeRetriesOrChangeTheBackoffSchedule() {
+        Workflow workflow =
+                Workflow.builder("flaky", 1)
+                        .step(
+                                Step.named("send", ctx -> StepResult.complete("sent"))
+                                        .retry(3, SECOND))
+                        .build();
+        Simulation sim =
+                new Simulation(19, 1)
+                        .latency(attempt -> SECOND)
+                        .failWhen(attempt -> attempt.round() < 3)
+                        .duplicateAfter(Duration.ofMillis(1500))
+                        .start(workflow, "");
+        assertThat(sim.run()).isEqualTo(RunStatus.SUCCEEDED);
+        assertThat(events(sim, Kind.STARTED))
+                .extracting(Event::at)
+                .containsExactly(
+                        Instant.EPOCH, Instant.EPOCH.plusSeconds(2), Instant.EPOCH.plusSeconds(5));
+        assertThat(events(sim, Kind.COMMITTED))
+                .extracting(Event::at)
+                .containsExactly(Instant.EPOCH.plusSeconds(6));
+        assertThat(events(sim, Kind.STALE))
+                .extracting(event -> event.attempt().round())
+                .containsExactly(1, 2, 3);
+    }
+
+    @Test
     void sqlEffectsAreRejectedRatherThanCalledWithASyntheticConnectionOrSilentlyDropped() {
         SqlEffect write =
                 connection -> {
