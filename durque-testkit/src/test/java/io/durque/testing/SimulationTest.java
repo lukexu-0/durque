@@ -210,6 +210,29 @@ class SimulationTest {
     }
 
     @Test
+    void failedHedgeDoesNotUseAnotherRetryWhileItsSiblingIsLive() {
+        Workflow workflow =
+                Workflow.builder("slow", 1)
+                        .step(
+                                Step.named("query", ctx -> StepResult.complete("valid"))
+                                        .speculateAfter(SECOND)
+                                        .retry(1, Duration.ZERO))
+                        .build();
+        Simulation sim =
+                new Simulation(1, 2)
+                        .latency(attempt -> attempt.speculative() ? SECOND : Duration.ofSeconds(4))
+                        .failWhen(Simulation.Attempt::speculative)
+                        .start(workflow, "");
+
+        assertThat(sim.advance(Duration.ofSeconds(2))).isEqualTo(RunStatus.RUNNING);
+        assertThat(events(sim, Kind.FAILED))
+                .extracting(event -> event.attempt().worker())
+                .containsExactly(1);
+        assertThat(sim.run()).isEqualTo(RunStatus.SUCCEEDED);
+        assertThat(sim.steps().get("query").output()).isEqualTo("valid");
+    }
+
+    @Test
     void sqlEffectsAreRejectedRatherThanCalledWithASyntheticConnectionOrSilentlyDropped() {
         SqlEffect write =
                 connection -> {
