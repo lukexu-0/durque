@@ -20,4 +20,19 @@ import org.junit.jupiter.api.Test;
 
 class SimulationTest {
     private static final Duration SECOND = Duration.ofSeconds(1);
+
+    private static Simulation race(Workflow workflow, long seed) {
+        Simulation sim =
+                new Simulation(seed, 2).latency(attempt -> SECOND).start(workflow, "input");
+        assertThat(sim.advance(Duration.ZERO)).isEqualTo(RunStatus.RUNNING);
+        assertThat(sim.steps().get("left").status()).isEqualTo(StepStatus.RUNNING);
+        assertThat(sim.steps().get("right").status()).isEqualTo(StepStatus.RUNNING);
+        assertThat(sim.steps().get("join").status()).isEqualTo(StepStatus.WAITING);
+        sim.advance(SECOND);
+        assertThat(sim.steps().get("join").dueAt()).isEqualTo(Instant.EPOCH.plusSeconds(2));
+        assertThat(sim.run()).isEqualTo(RunStatus.SUCCEEDED);
+        assertThat(sim.steps().get("join").output()).isEqualTo("AB");
+        assertThat(sim.clock().instant()).isEqualTo(Instant.EPOCH.plusSeconds(3));
+        return sim;
+    }
 }
