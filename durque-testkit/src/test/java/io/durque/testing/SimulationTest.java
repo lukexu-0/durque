@@ -111,4 +111,8 @@ class SimulationTest {
                     .hasMessageContaining("SQL");
         }
     }
+
+    private static List<Event> events(Simulation sim, Kind kind) {
+        return sim.history().stream().filter(event -> event.kind() == kind).toList();
+    }
 }
