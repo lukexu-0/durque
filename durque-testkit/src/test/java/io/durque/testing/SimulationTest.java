@@ -152,6 +152,27 @@ class SimulationTest {
                 .containsExactly(Instant.EPOCH.plusSeconds(2));
     }
 
+    @Test
+    void aDatabaseOutageDefersReconciliationUntilTheDatabaseRecovers() {
+        Simulation sim =
+                new Simulation(60, 2)
+                        .lease(Duration.ofSeconds(3))
+                        .latency(attempt -> Duration.ofSeconds(5))
+                        .databaseDown(Duration.ofMillis(4500), Duration.ofMillis(3500))
+                        .start(retryable(), "");
+        assertThat(sim.advance(Duration.ofMillis(7900))).isEqualTo(RunStatus.RUNNING);
+        assertThat(sim.steps().get("fetch").status()).isEqualTo(StepStatus.RUNNING);
+        assertThat(events(sim, Kind.EXPIRED)).isEmpty();
+        assertThat(sim.run()).isEqualTo(RunStatus.SUCCEEDED);
+        assertThat(events(sim, Kind.EXPIRED))
+                .extracting(Event::at)
+                .containsExactly(Instant.EPOCH.plusSeconds(8));
+        assertThat(sim.steps().get("fetch").output()).isEqualTo("round 2");
+        assertThat(events(sim, Kind.COMMITTED))
+                .extracting(Event::at)
+                .containsExactly(Instant.EPOCH.plusSeconds(13));
+    }
+
     private static Workflow retryable() {
         return Workflow.builder("request", 1)
                 .step(
