@@ -35,4 +35,13 @@ class SimulationTest {
         assertThat(sim.clock().instant()).isEqualTo(Instant.EPOCH.plusSeconds(3));
         return sim;
     }
+
+    private static String firstCommit(Simulation sim) {
+        return sim.history().stream()
+                .filter(event -> event.kind() == Simulation.Kind.COMMITTED)
+                .findFirst()
+                .orElseThrow()
+                .attempt()
+                .step();
+    }
 }
