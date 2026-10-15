@@ -9,3 +9,11 @@ create table durque.tenants (
     turn bigint not null default nextval('durque.turns')
 );
 create index tenant_rotation on durque.tenants (turn);
+
+create table durque.buckets (
+    name text primary key,
+    capacity integer not null check (capacity > 0),
+    tokens_per_second double precision not null check (tokens_per_second > 0),
+    tokens double precision not null check (tokens between 0 and capacity),
+    updated_at timestamptz not null default clock_timestamp()
+);
