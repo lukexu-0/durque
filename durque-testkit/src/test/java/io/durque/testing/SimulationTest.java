@@ -73,6 +73,52 @@ class SimulationTest {
                 .step();
     }
 
+    @Test
+    void aCrashLosesTheReplyButAnotherWorkerResumesFromTheLastDistinctCheckpoint() {
+        List<String> keys = new ArrayList<>();
+        Simulation sim =
+                new Simulation(42, 2)
+                        .lease(Duration.ofSeconds(3))
+                        .latency(attempt -> SECOND)
+                        .crash(0, Duration.ofMillis(500), Duration.ofSeconds(6));
+        Workflow workflow =
+                Workflow.builder("pages", 1)
+                        .step(
+                                Step.named(
+                                                "read",
+                                                ctx -> {
+                                                    keys.add(ctx.idempotencyKey());
+                                                    if (ctx.checkpoint() == null) {
+                                                        ctx.save("p1");
+                                                        ctx.save("p2");
+                                                        ctx.save("p1");
+                                                        return StepResult.complete("lost");
+                                                    }
+                                                    return StepResult.complete(
+                                                            ctx.input()
+                                                                    + ":"
+                                                                    + ctx.checkpoint()
+                                                                    + ":"
+                                                                    + sim.clock().instant());
+                                                })
+                                        .retry(2, SECOND))
+                        .build();
+
+        sim.start(workflow, "book");
+        assertThat(sim.advance(Duration.ofSeconds(3))).isEqualTo(RunStatus.RUNNING);
+        assertThat(sim.steps().get("read").dueAt()).isEqualTo(Instant.EPOCH.plusSeconds(4));
+        assertThat(sim.run()).isEqualTo(RunStatus.SUCCEEDED);
+        assertThat(sim.steps().get("read").output()).isEqualTo("book:p2:1970-01-01T00:00:04Z");
+        assertThat(keys).hasSize(2);
+        assertThat(keys.getLast()).isEqualTo(keys.getFirst());
+        assertThat(events(sim, Kind.STARTED))
+                .extracting(event -> event.attempt().worker())
+                .containsExactly(0, 1);
+        assertThat(events(sim, Kind.COMMITTED))
+                .extracting(event -> event.attempt().round())
+                .containsExactly(2);
+    }
+
     private static Workflow retryable() {
         return Workflow.builder("request", 1)
                 .step(
