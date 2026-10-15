@@ -21,6 +21,34 @@ import org.junit.jupiter.api.Test;
 class SimulationTest {
     private static final Duration SECOND = Duration.ofSeconds(1);
 
+    @Test
+    void equalTimeRacesReplayWithoutSerializingIndependentActions() {
+        Workflow workflow =
+                Workflow.builder("parallel", 1)
+                        .step(Step.named("left", ctx -> StepResult.complete("A")))
+                        .step(Step.named("right", ctx -> StepResult.complete("B")))
+                        .step(
+                                Step.named(
+                                                "join",
+                                                ctx ->
+                                                        StepResult.complete(
+                                                                ctx.outputs().get("left")
+                                                                        + ctx.outputs()
+                                                                                .get("right")))
+                                        .after("left", "right")
+                                        .delay(SECOND))
+                        .build();
+
+        Simulation first = race(workflow, 17);
+        assertThat(first.history()).isEqualTo(race(workflow, 17).history());
+        assertThat(
+                        LongStream.range(0, 20)
+                                .mapToObj(seed -> firstCommit(race(workflow, seed)))
+                                .distinct()
+                                .toList())
+                .containsExactlyInAnyOrder("left", "right");
+    }
+
     private static Simulation race(Workflow workflow, long seed) {
         Simulation sim =
                 new Simulation(seed, 2).latency(attempt -> SECOND).start(workflow, "input");
