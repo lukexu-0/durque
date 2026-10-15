@@ -182,6 +182,34 @@ class SimulationTest {
     }
 
     @Test
+    void onlyTheFastHedgeWinsEvenWhenBothResultsAreDeliveredTwice() {
+        Workflow workflow =
+                Workflow.builder("hedged", 1)
+                        .step(
+                                Step.named(
+                                                "query",
+                                                ctx ->
+                                                        StepResult.complete(
+                                                                ctx.attempt() + ":" + ctx.fence()))
+                                        .speculateAfter(SECOND))
+                        .build();
+        Simulation sim =
+                new Simulation(15, 2)
+                        .latency(attempt -> attempt.speculative() ? SECOND : Duration.ofSeconds(5))
+                        .duplicateAfter(Duration.ofMillis(100))
+                        .start(workflow, "");
+
+        assertThat(sim.run()).isEqualTo(RunStatus.SUCCEEDED);
+        assertThat(sim.steps().get("query").output()).isEqualTo("1:2");
+        assertThat(events(sim, Kind.COMMITTED))
+                .extracting(Event::at)
+                .containsExactly(Instant.EPOCH.plusSeconds(2));
+        assertThat(events(sim, Kind.STALE))
+                .extracting(event -> event.attempt().fence())
+                .containsExactly(2L, 1L, 1L);
+    }
+
+    @Test
     void sqlEffectsAreRejectedRatherThanCalledWithASyntheticConnectionOrSilentlyDropped() {
         SqlEffect write =
                 connection -> {
