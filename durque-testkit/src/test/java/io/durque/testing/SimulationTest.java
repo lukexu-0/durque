@@ -119,6 +119,23 @@ class SimulationTest {
                 .containsExactly(2);
     }
 
+    @Test
+    void healingAtTheLeaseDeadlineCannotResurrectABufferedCompletion() {
+        Simulation sim =
+                new Simulation(8, 2)
+                        .lease(Duration.ofSeconds(3))
+                        .latency(attempt -> SECOND)
+                        .partition(0, Duration.ofMillis(500), Duration.ofMillis(2500))
+                        .start(retryable(), "");
+        assertThat(sim.advance(Duration.ofSeconds(2))).isEqualTo(RunStatus.RUNNING);
+        assertThat(sim.steps().get("fetch").output()).isNull();
+        assertThat(sim.run()).isEqualTo(RunStatus.SUCCEEDED);
+        assertThat(sim.steps().get("fetch").output()).isEqualTo("round 2");
+        assertThat(events(sim, Kind.STALE))
+                .extracting(Event::at)
+                .containsExactly(Instant.EPOCH.plusSeconds(3));
+    }
+
     private static Workflow retryable() {
         return Workflow.builder("request", 1)
                 .step(
