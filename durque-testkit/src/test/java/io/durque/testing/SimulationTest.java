@@ -311,6 +311,21 @@ class SimulationTest {
     }
 
     @Test
+    void aBriefPartitionAfterSeveralHeartbeatsDoesNotExpireALongRunningAction() {
+        Simulation sim =
+                new Simulation(8, 1)
+                        .lease(Duration.ofSeconds(3))
+                        .latency(attempt -> Duration.ofSeconds(5))
+                        .partition(0, Duration.ofMillis(4500), SECOND)
+                        .start(retryable(), "");
+        assertThat(sim.run()).isEqualTo(RunStatus.SUCCEEDED);
+        assertThat(sim.steps().get("fetch").output()).isEqualTo("round 1");
+        assertThat(events(sim, Kind.COMMITTED))
+                .extracting(Event::at)
+                .containsExactly(Instant.EPOCH.plusMillis(5500));
+    }
+
+    @Test
     void sqlEffectsAreRejectedRatherThanCalledWithASyntheticConnectionOrSilentlyDropped() {
         SqlEffect write =
                 connection -> {
