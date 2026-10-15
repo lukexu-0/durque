@@ -80,4 +80,35 @@ class SimulationTest {
                                 .retry(2, Duration.ZERO))
                 .build();
     }
+
+    @Test
+    void sqlEffectsAreRejectedRatherThanCalledWithASyntheticConnectionOrSilentlyDropped() {
+        SqlEffect write =
+                connection -> {
+                    throw new AssertionError("SQL requires PostgreSQL");
+                };
+        Workflow result =
+                Workflow.builder("result", 1)
+                        .step(
+                                Step.named(
+                                        "store",
+                                        ctx -> StepResult.complete("ok").withEffect(write)))
+                        .build();
+        Workflow checkpoint =
+                Workflow.builder("checkpoint", 1)
+                        .step(
+                                Step.named(
+                                        "store",
+                                        ctx -> {
+                                            ctx.save("progress", write);
+                                            return StepResult.complete("ok");
+                                        }))
+                        .build();
+        for (Workflow workflow : List.of(result, checkpoint)) {
+            Simulation sim = new Simulation(6, 1).start(workflow, "");
+            assertThatThrownBy(sim::run)
+                    .isInstanceOf(UnsupportedOperationException.class)
+                    .hasMessageContaining("SQL");
+        }
+    }
 }
