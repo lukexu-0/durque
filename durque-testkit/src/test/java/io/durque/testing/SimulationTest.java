@@ -233,6 +233,57 @@ class SimulationTest {
     }
 
     @Test
+    void exhaustedBranchRevokesUnfinishedWorkAndRetriesCompensationWithItsOwnContext() {
+        Workflow workflow =
+                Workflow.builder("order", 1)
+                        .step(
+                                Step.named(
+                                                "reserve",
+                                                ctx -> {
+                                                    ctx.save("forward");
+                                                    return StepResult.routed("charge", ctx.input());
+                                                })
+                                        .compensate(ctx ->
+                                                StepResult.complete(
+                                                        "release:"
+                                                                + ctx.outputs().get("reserve")
+                                                                + ":"
+                                                                + ctx.checkpoint()))
+                                        .retry(2, SECOND))
+                        .step(
+                                Step.named(
+                                                "pay",
+                                                ctx -> {
+                                                    throw new IllegalStateException("declined");
+                                                })
+                                        .when("reserve", "charge")
+                                        .retry(1, Duration.ZERO))
+                        .step(
+                                Step.named("pickup", ctx -> StepResult.complete("unused"))
+                                        .when("reserve", "pickup"))
+                        .step(Step.named("slow", ctx -> StepResult.complete("too late")))
+                        .build();
+        Simulation sim =
+                new Simulation(4, 2)
+                        .latency(attempt ->
+                                attempt.step().equals("slow") ? Duration.ofSeconds(10) : SECOND)
+                        .failWhen(attempt -> attempt.compensating() && attempt.round() == 1)
+                        .start(workflow, "123");
+
+        assertThat(sim.run()).isEqualTo(RunStatus.COMPENSATED);
+        assertThat(sim.steps().get("slow").status()).isEqualTo(StepStatus.CANCELLED);
+        assertThat(sim.steps().get("pickup").status()).isEqualTo(StepStatus.SKIPPED);
+        assertThat(sim.steps().get("pay").error()).contains("declined");
+        assertThat(sim.steps().get("reserve").attempt()).isEqualTo(2);
+        assertThat(events(sim, Kind.COMMITTED))
+                .extracting(Event::detail)
+                .containsExactly("123", "release:123:null");
+        assertThat(events(sim, Kind.STALE))
+                .extracting(event -> event.attempt().step())
+                .containsExactly("slow");
+    }
+
+    @Test
     void sqlEffectsAreRejectedRatherThanCalledWithASyntheticConnectionOrSilentlyDropped() {
         SqlEffect write =
                 connection -> {
