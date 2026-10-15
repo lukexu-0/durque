@@ -72,4 +72,12 @@ class SimulationTest {
                 .attempt()
                 .step();
     }
+
+    private static Workflow retryable() {
+        return Workflow.builder("request", 1)
+                .step(
+                        Step.named("fetch", ctx -> StepResult.complete("round " + ctx.attempt()))
+                                .retry(2, Duration.ZERO))
+                .build();
+    }
 }
