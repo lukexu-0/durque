@@ -69,3 +69,22 @@ create table durque.steps (
 );
 create index ready_deadlines on durque.steps ((coalesce(due_at, hedge_at)), run_id, name)
     where status in ('READY', 'COMPENSATION_READY') or (status = 'RUNNING' and hedge_at is not null);
+
+create table durque.attempts (
+    fence bigint generated always as identity primary key,
+    run_id uuid not null,
+    step text not null,
+    attempt integer not null check (attempt > 0),
+    worker text not null,
+    speculative boolean not null,
+    compensating boolean not null,
+    status text not null check (status in ('ACTIVE', 'SUCCEEDED', 'FAILED', 'EXPIRED', 'REVOKED')),
+    started_at timestamptz not null default clock_timestamp(),
+    expires_at timestamptz not null,
+    finished_at timestamptz,
+    error text,
+    foreign key (run_id, step) references durque.steps,
+    unique (run_id, step, compensating, attempt, speculative),
+    check (not (compensating and speculative)),
+    check ((status = 'ACTIVE') = (finished_at is null))
+);
