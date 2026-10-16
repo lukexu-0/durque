@@ -90,3 +90,4 @@ create table durque.attempts (
 );
 create index live_step_leases on durque.attempts (run_id, step, expires_at) where status = 'ACTIVE';
 create index expired_leases on durque.attempts (expires_at, run_id) where status = 'ACTIVE';
+create unique index single_winner on durque.attempts (run_id, step, compensating) where status = 'SUCCEEDED';
