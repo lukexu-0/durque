@@ -117,3 +117,14 @@ create table durque.step_history (
     primary key (run_id, name, revision),
     foreign key (run_id, revision) references durque.history
 );
+
+-- Keep token receipts across retries so a lost checkpoint acknowledgement is safe to replay.
+create table durque.checkpoints (
+    run_id uuid not null,
+    step text not null,
+    compensating boolean not null,
+    token_hash bytea not null,
+    revision bigint not null,
+    primary key (run_id, step, compensating, token_hash),
+    foreign key (run_id, step) references durque.steps
+);
