@@ -25,4 +25,9 @@ final class Db {
     interface Row<T> {
         T read(ResultSet row) throws SQLException;
     }
+
+    static DurqueException failure(SQLException cause) {
+        return new DurqueException(
+                "PostgreSQL operation failed (SQLSTATE " + cause.getSQLState() + ")", cause);
+    }
 }
