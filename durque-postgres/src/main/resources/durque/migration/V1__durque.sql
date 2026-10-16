@@ -44,3 +44,6 @@ create table durque.runs (
     foreign key (workflow, version) references durque.definitions,
     check ((parent_id is null) = (parent_revision is null))
 );
+create index runnable_versions on durque.runs (tenant, fingerprint, id)
+    where status in ('RUNNING', 'COMPENSATING');
+create index tenant_runs on durque.runs (tenant, id);
