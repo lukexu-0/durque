@@ -15,4 +15,14 @@ import javax.sql.DataSource;
 /** The JDBC boundary. A transaction is never transparently retried, especially after commit. */
 final class Db {
     private Db() {}
+
+    @FunctionalInterface
+    interface Work<T> {
+        T apply(Connection connection) throws SQLException;
+    }
+
+    @FunctionalInterface
+    interface Row<T> {
+        T read(ResultSet row) throws SQLException;
+    }
 }
