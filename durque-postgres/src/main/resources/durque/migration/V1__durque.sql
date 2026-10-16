@@ -88,3 +88,5 @@ create table durque.attempts (
     check (not (compensating and speculative)),
     check ((status = 'ACTIVE') = (finished_at is null))
 );
+create index live_step_leases on durque.attempts (run_id, step, expires_at) where status = 'ACTIVE';
+create index expired_leases on durque.attempts (expires_at, run_id) where status = 'ACTIVE';
