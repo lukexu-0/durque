@@ -67,3 +67,5 @@ create table durque.steps (
     check ((status in ('READY', 'COMPENSATION_READY')) = (due_at is not null)),
     check (hedge_at is null or status = 'RUNNING')
 );
+create index ready_deadlines on durque.steps ((coalesce(due_at, hedge_at)), run_id, name)
+    where status in ('READY', 'COMPENSATION_READY') or (status = 'RUNNING' and hedge_at is not null);
