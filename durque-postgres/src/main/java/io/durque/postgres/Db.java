@@ -50,4 +50,9 @@ final class Db {
         return new DurqueException(
                 "PostgreSQL operation failed (SQLSTATE " + cause.getSQLState() + ")", cause);
     }
+
+    static Instant instant(ResultSet row, String column) throws SQLException {
+        Timestamp ts = row.getTimestamp(column);
+        return ts == null ? null : ts.toInstant();
+    }
 }
