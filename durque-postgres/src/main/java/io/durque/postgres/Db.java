@@ -26,6 +26,26 @@ final class Db {
         T read(ResultSet row) throws SQLException;
     }
 
+    static <T> T tx(DataSource source, Work<T> work) {
+        try (var c = source.getConnection()) {
+            c.setAutoCommit(false);
+            try {
+                T result = work.apply(c);
+                c.commit();
+                return result;
+            } catch (Throwable failure) {
+                try {
+                    c.rollback();
+                } catch (SQLException rollback) {
+                    failure.addSuppressed(rollback);
+                }
+                throw failure;
+            }
+        } catch (SQLException e) {
+            throw failure(e);
+        }
+    }
+
     static DurqueException failure(SQLException cause) {
         return new DurqueException(
                 "PostgreSQL operation failed (SQLSTATE " + cause.getSQLState() + ")", cause);
