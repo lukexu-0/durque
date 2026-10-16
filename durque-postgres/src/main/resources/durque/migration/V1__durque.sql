@@ -47,3 +47,23 @@ create table durque.runs (
 create index runnable_versions on durque.runs (tenant, fingerprint, id)
     where status in ('RUNNING', 'COMPENSATING');
 create index tenant_runs on durque.runs (tenant, id);
+
+create table durque.steps (
+    run_id uuid not null references durque.runs,
+    name text not null,
+    status text not null check (status in ('WAITING', 'READY', 'RUNNING', 'SUCCEEDED', 'SKIPPED', 'FAILED',
+        'CANCELLED', 'COMPENSATION_READY', 'COMPENSATING', 'COMPENSATED', 'COMPENSATION_FAILED')),
+    attempt integer not null default 0 check (attempt >= 0),
+    output text,
+    route text,
+    checkpoint text,
+    error text,
+    due_at timestamptz,
+    cost integer not null check (cost between 1 and 100),
+    bucket text,
+    speculate_ms bigint check (speculate_ms > 0),
+    hedge_at timestamptz,
+    primary key (run_id, name),
+    check ((status in ('READY', 'COMPENSATION_READY')) = (due_at is not null)),
+    check (hedge_at is null or status = 'RUNNING')
+);
