@@ -103,3 +103,17 @@ create table durque.history (
     detail text,
     primary key (run_id, revision)
 );
+create table durque.step_history (
+    run_id uuid not null,
+    name text not null,
+    revision bigint not null,
+    status text not null,
+    attempt integer not null,
+    output text,
+    route text,
+    checkpoint text,
+    error text,
+    due_at timestamptz,
+    primary key (run_id, name, revision),
+    foreign key (run_id, revision) references durque.history
+);
