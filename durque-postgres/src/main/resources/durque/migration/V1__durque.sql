@@ -25,3 +25,22 @@ create table durque.definitions (
     fingerprint text not null,
     primary key (workflow, version)
 );
+
+create table durque.runs (
+    id uuid primary key default uuidv7(),
+    tenant text not null references durque.tenants,
+    workflow text not null,
+    version integer not null,
+    fingerprint text not null,
+    request_key text not null,
+    input text not null,
+    status text not null check (status in ('RUNNING', 'SUCCEEDED', 'COMPENSATING', 'COMPENSATED', 'FAILED', 'COMPENSATION_FAILED')),
+    revision bigint not null default 0,
+    parent_id uuid references durque.runs,
+    parent_revision bigint,
+    created_at timestamptz not null default clock_timestamp(),
+    updated_at timestamptz not null default clock_timestamp(),
+    unique (tenant, request_key),
+    foreign key (workflow, version) references durque.definitions,
+    check ((parent_id is null) = (parent_revision is null))
+);
