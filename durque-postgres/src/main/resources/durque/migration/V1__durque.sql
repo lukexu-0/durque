@@ -91,3 +91,15 @@ create table durque.attempts (
 create index live_step_leases on durque.attempts (run_id, step, expires_at) where status = 'ACTIVE';
 create index expired_leases on durque.attempts (expires_at, run_id) where status = 'ACTIVE';
 create unique index single_winner on durque.attempts (run_id, step, compensating) where status = 'SUCCEEDED';
+
+-- The history header and only the steps changed at that revision commit together.
+create table durque.history (
+    run_id uuid not null references durque.runs,
+    revision bigint not null,
+    at timestamptz not null,
+    status text not null,
+    event text not null,
+    step text,
+    detail text,
+    primary key (run_id, revision)
+);
