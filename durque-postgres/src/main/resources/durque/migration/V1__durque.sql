@@ -17,3 +17,11 @@ create table durque.buckets (
     tokens double precision not null check (tokens between 0 and capacity),
     updated_at timestamptz not null default clock_timestamp()
 );
+
+-- A version becomes immutable on first submission, not on worker startup.
+create table durque.definitions (
+    workflow text not null,
+    version integer not null check (version > 0),
+    fingerprint text not null,
+    primary key (workflow, version)
+);
