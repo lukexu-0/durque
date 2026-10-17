@@ -55,4 +55,17 @@ final class Db {
         Timestamp ts = row.getTimestamp(column);
         return ts == null ? null : ts.toInstant();
     }
+
+    static void bind(PreparedStatement query, Object... args) throws SQLException {
+        for (int i = 0; i < args.length; i++) {
+            Object value =
+                    switch (args[i]) {
+                        case Enum<?> e -> e.name();
+                        case Instant instant -> Timestamp.from(instant);
+                        case null -> null;
+                        default -> args[i];
+                    };
+            query.setObject(i + 1, value);
+        }
+    }
 }
