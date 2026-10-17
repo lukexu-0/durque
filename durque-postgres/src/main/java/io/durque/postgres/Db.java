@@ -68,4 +68,11 @@ final class Db {
             query.setObject(i + 1, value);
         }
     }
+
+    static int update(Connection c, String sql, Object... args) throws SQLException {
+        try (var query = c.prepareStatement(sql)) {
+            bind(query, args);
+            return query.executeUpdate();
+        }
+    }
 }
