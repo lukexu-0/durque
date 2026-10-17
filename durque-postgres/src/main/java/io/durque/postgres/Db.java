@@ -85,4 +85,18 @@ final class Db {
             }
         }
     }
+
+    static <T> List<T> list(Connection c, String sql, Row<T> mapper, Object... args)
+            throws SQLException {
+        try (var query = c.prepareStatement(sql)) {
+            bind(query, args);
+            try (var rows = query.executeQuery()) {
+                var result = new ArrayList<T>();
+                while (rows.next()) {
+                    result.add(mapper.read(rows));
+                }
+                return result;
+            }
+        }
+    }
 }
