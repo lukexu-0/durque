@@ -75,4 +75,14 @@ final class Db {
             return query.executeUpdate();
         }
     }
+
+    static <T> Optional<T> one(Connection c, String sql, Row<T> mapper, Object... args)
+            throws SQLException {
+        try (var query = c.prepareStatement(sql)) {
+            bind(query, args);
+            try (var rows = query.executeQuery()) {
+                return rows.next() ? Optional.ofNullable(mapper.read(rows)) : Optional.empty();
+            }
+        }
+    }
 }
