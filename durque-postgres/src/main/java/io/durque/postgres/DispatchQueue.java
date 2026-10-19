@@ -102,6 +102,10 @@ final class DispatchQueue {
         blockedBuckets = append(blockedBuckets, name);
     }
 
+    void skipHedge(Job job) {
+        blockedHedges = append(blockedHedges, job.runId + ":" + job.name);
+    }
+
     private static String[] append(String[] excluded, String value) {
         var result = Arrays.copyOf(excluded, excluded.length + 1);
         result[excluded.length] = value;
@@ -132,5 +136,9 @@ final class DispatchQueue {
         private final List<Head> visited = new ArrayList<>();
         private int winner;
         private long rounds = Long.MAX_VALUE;
+
+        Job job() {
+            return visited.get(winner).job;
+        }
     }
 }
