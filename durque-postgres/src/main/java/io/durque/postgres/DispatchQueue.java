@@ -143,6 +143,16 @@ final class DispatchQueue {
         private int winner;
         private long rounds = Long.MAX_VALUE;
 
+        private boolean offer(Head head) {
+            long needed = head.roundsNeeded();
+            if (needed < rounds) {
+                rounds = needed;
+                winner = visited.size();
+            }
+            visited.add(head);
+            return needed == 0;
+        }
+
         Job job() {
             return visited.get(winner).job;
         }
