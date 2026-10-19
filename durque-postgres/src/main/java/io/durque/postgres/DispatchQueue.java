@@ -15,6 +15,12 @@ final class DispatchQueue {
             WITH moment AS MATERIALIZED (SELECT clock_timestamp() AS tick)
             """;
 
+    static final String REFILLED =
+            """
+            least(b.capacity, b.tokens::numeric + greatest(0, extract(epoch FROM m.tick - b.updated_at))
+                    * b.tokens_per_second::numeric)
+            """;
+
     private static final String[] EMPTY = {};
     private final String[] fingerprints;
     private String[] blockedBuckets = EMPTY;
