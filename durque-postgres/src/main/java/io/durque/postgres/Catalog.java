@@ -46,4 +46,35 @@ final class Catalog {
         }
         return workflow;
     }
+
+    static void pin(Connection c, Workflow workflow) throws SQLException {
+        int inserted =
+                Db.update(
+                        c,
+                        """
+                        INSERT INTO durque.definitions (workflow, version, fingerprint) VALUES (?, ?, ?)
+                        ON CONFLICT DO NOTHING
+                        """,
+                        workflow.name(),
+                        workflow.version(),
+                        workflow.fingerprint());
+        if (inserted == 0
+                && Db.one(
+                                c,
+                                """
+                                SELECT 1 FROM durque.definitions WHERE workflow = ? AND version = ? AND fingerprint = ?
+                                """,
+                                row -> true,
+                                workflow.name(),
+                                workflow.version(),
+                                workflow.fingerprint())
+                        .isEmpty()) {
+            throw new IllegalArgumentException(
+                    "Workflow "
+                            + workflow.name()
+                            + " v"
+                            + workflow.version()
+                            + " has changed. Publish changes under a new version.");
+        }
+    }
 }
