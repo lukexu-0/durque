@@ -128,6 +128,12 @@ final class DispatchQueue {
         }
     }
 
+    private record Head(Tenant tenant, Job job) {
+        long roundsNeeded() {
+            return Math.ceilDiv(Math.max(0L, job.cost - tenant.credit()), tenant.weight);
+        }
+    }
+
     /**
      * A round stops at the first affordable head; only a completely unfunded round visits every
      * tenant.
