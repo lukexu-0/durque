@@ -182,4 +182,51 @@ final class DispatchQueue {
             }
         }
     }
+
+    Optional<Round> next(Connection c) throws SQLException {
+        Round round = new Round();
+        long after = 0;
+        while (true) {
+            var tenant =
+                    Db.one(
+                            c,
+                            NEXT_TENANT,
+                            rs ->
+                                    new Tenant(
+                                            rs.getString("name"),
+                                            rs.getLong("turn"),
+                                            rs.getInt("weight"),
+                                            rs.getLong("deficit")),
+                            after,
+                            fingerprints,
+                            blockedBuckets,
+                            blockedHedges);
+            if (tenant.isEmpty()) {
+                return round.visited.isEmpty() ? Optional.empty() : Optional.of(round);
+            }
+            Tenant t = tenant.get();
+            after = t.turn;
+            var job =
+                    Db.one(
+                            c,
+                            NEXT_JOB,
+                            rs ->
+                                    new Job(
+                                            rs.getObject("id", UUID.class),
+                                            rs.getString("workflow"),
+                                            rs.getInt("version"),
+                                            rs.getString("name"),
+                                            rs.getInt("cost"),
+                                            rs.getString("bucket"),
+                                            rs.getBoolean("hedge")),
+                            fingerprints,
+                            blockedBuckets,
+                            blockedHedges,
+                            t.name,
+                            t.name);
+            if (job.isPresent() && round.offer(new Head(t, job.get()))) {
+                return Optional.of(round);
+            }
+        }
+    }
 }
