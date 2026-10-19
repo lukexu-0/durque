@@ -21,6 +21,32 @@ final class DispatchQueue {
                     * b.tokens_per_second::numeric)
             """;
 
+    // Fingerprints include workflow name and version as well as graph and handler revision.
+    // Use the catalog's immutable array directly; no SQL generation on the polling path.
+    private static final String READY =
+            """
+            FROM durque.runs r
+            JOIN durque.steps s ON s.run_id = r.id
+            CROSS JOIN moment m
+            WHERE r.status IN ('RUNNING', 'COMPENSATING')
+              AND r.fingerprint = ANY(?::text[])
+              AND coalesce(s.due_at, s.hedge_at) <= m.tick
+              AND (s.status IN ('READY', 'COMPENSATION_READY')
+                OR (s.status = 'RUNNING' AND s.hedge_at IS NOT NULL AND EXISTS (
+                    SELECT FROM durque.attempts a
+                    WHERE a.run_id = r.id AND a.step = s.name AND a.attempt = s.attempt
+                      AND a.status = 'ACTIVE' AND a.expires_at > m.tick)))
+              AND (s.bucket IS NULL OR EXISTS (
+                SELECT FROM durque.buckets b
+                WHERE b.name = s.bucket AND b.name <> ALL(?::text[])
+                  AND (b.tokens >= 1 OR
+            """
+                    + REFILLED
+                    + """
+                          >= 1)))
+                      AND (s.status <> 'RUNNING' OR (r.id::text || ':' || s.name) <> ALL(?::text[]))
+                    """;
+
     private static final String[] EMPTY = {};
     private final String[] fingerprints;
     private String[] blockedBuckets = EMPTY;
