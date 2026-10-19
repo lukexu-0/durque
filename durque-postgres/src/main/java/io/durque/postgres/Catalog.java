@@ -38,4 +38,12 @@ final class Catalog {
     String[] fingerprints() {
         return fingerprints;
     }
+
+    Workflow require(String name, int version) {
+        var workflow = version == 0 ? latest.get(name) : versions.get(new Key(name, version));
+        if (workflow == null) {
+            throw new NoSuchElementException("No registered workflow: " + name + " v" + version);
+        }
+        return workflow;
+    }
 }
