@@ -16,6 +16,21 @@ final class Catalog {
     private final Map<String, Workflow> latest;
     private final String[] fingerprints;
 
+    Catalog(Collection<Workflow> workflows) {
+        var index = new HashMap<Key, Workflow>();
+        var current = new HashMap<String, Workflow>();
+        for (var workflow : workflows) {
+            var key = new Key(workflow.name(), workflow.version());
+            if (index.putIfAbsent(key, workflow) != null) {
+                throw new IllegalArgumentException("Duplicate workflow: " + key);
+            }
+            current.merge(workflow.name(), workflow, (a, b) -> a.version() > b.version() ? a : b);
+        }
+        versions = Map.copyOf(index);
+        latest = Map.copyOf(current);
+        fingerprints = versions.values().stream().map(Workflow::fingerprint).toArray(String[]::new);
+    }
+
     Collection<Workflow> all() {
         return versions.values();
     }
