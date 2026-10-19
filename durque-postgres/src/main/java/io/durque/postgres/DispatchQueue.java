@@ -94,6 +94,16 @@ final class DispatchQueue {
     private String[] blockedBuckets = EMPTY;
     private String[] blockedHedges = EMPTY;
 
+    DispatchQueue(Catalog catalog) {
+        fingerprints = catalog.fingerprints();
+    }
+
+    private static String[] append(String[] excluded, String value) {
+        var result = Arrays.copyOf(excluded, excluded.length + 1);
+        result[excluded.length] = value;
+        return result;
+    }
+
     /**
      * A round stops at the first affordable head; only a completely unfunded round visits every
      * tenant.
