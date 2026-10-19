@@ -47,6 +47,16 @@ final class DispatchQueue {
                       AND (s.status <> 'RUNNING' OR (r.id::text || ':' || s.name) <> ALL(?::text[]))
                     """;
 
+    // Offset stops at the limit even after the administrator has lowered a tenant's quota.
+    private static final String QUOTA =
+            """
+            AND NOT EXISTS (
+                SELECT FROM durque.attempts a JOIN durque.runs active ON active.id = a.run_id
+                WHERE active.tenant = t.name AND a.status = 'ACTIVE'
+                  AND a.expires_at > (SELECT tick FROM moment)
+                OFFSET (t.max_in_flight - 1))
+            """;
+
     private static final String[] EMPTY = {};
     private final String[] fingerprints;
     private String[] blockedBuckets = EMPTY;
