@@ -156,5 +156,30 @@ final class DispatchQueue {
         Job job() {
             return visited.get(winner).job;
         }
+
+        void settle(Connection c) throws SQLException {
+            // Jump whole empty rounds without repeated SQL scans. Every queue gets a quantum
+            // per round. Those visited before the winner rotate once more, in visit order.
+            for (int i = 0; i < visited.size(); i++) {
+                Head head = visited.get(i);
+                Tenant tenant = head.tenant;
+                long credit = tenant.credit() + rounds * tenant.weight;
+                if (i < winner) {
+                    credit += tenant.weight;
+                } else if (i == winner) {
+                    credit -= head.job.cost;
+                }
+                Db.update(
+                        c,
+                        """
+                        UPDATE durque.tenants SET deficit = ?,
+                          turn = CASE WHEN ? THEN nextval('durque.turns') ELSE turn END
+                        WHERE name = ?
+                        """,
+                        credit,
+                        i < winner || credit == 0,
+                        tenant.name);
+            }
+        }
     }
 }
