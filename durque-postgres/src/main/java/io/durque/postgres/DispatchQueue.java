@@ -70,6 +70,25 @@ final class DispatchQueue {
                     ORDER BY t.turn LIMIT 1 FOR NO KEY UPDATE OF t SKIP LOCKED
                     """;
 
+    // A separate statement gets a fresh READ COMMITTED snapshot *after* taking the tenant lock.
+    // A dispatch that committed just as NEXT_TENANT locked the row may have used the last slot.
+    private static final String NEXT_JOB =
+            CLOCK
+                    + """
+                    SELECT r.id, r.workflow, r.version, s.name, s.cost, s.bucket, s.status = 'RUNNING' AS hedge
+                    """
+                    + READY
+                    + """
+                    AND r.tenant = ? AND EXISTS (
+                        SELECT FROM durque.tenants t WHERE t.name = ?
+                    """
+                    + QUOTA
+                    + """
+                    )
+                    ORDER BY coalesce(s.due_at, s.hedge_at), s.run_id, s.name
+                    LIMIT 1 FOR UPDATE OF r, s SKIP LOCKED
+                    """;
+
     private static final String[] EMPTY = {};
     private final String[] fingerprints;
     private String[] blockedBuckets = EMPTY;
