@@ -117,6 +117,13 @@ final class DispatchQueue {
             String bucket,
             boolean hedge) {}
 
+    private record Tenant(String name, long turn, int weight, long deficit) {
+        // Zero means a fresh visit. Positive credit is still spendable on this turn.
+        long credit() {
+            return deficit == 0 ? weight : deficit;
+        }
+    }
+
     /**
      * A round stops at the first affordable head; only a completely unfunded round visits every
      * tenant.
