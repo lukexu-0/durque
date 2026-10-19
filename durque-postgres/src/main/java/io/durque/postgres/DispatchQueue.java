@@ -57,6 +57,19 @@ final class DispatchQueue {
                 OFFSET (t.max_in_flight - 1))
             """;
 
+    private static final String NEXT_TENANT =
+            CLOCK
+                    + """
+                    SELECT t.name, t.turn, t.weight, t.deficit FROM durque.tenants t
+                    WHERE t.turn > ? AND EXISTS (SELECT 1
+                    """
+                    + READY
+                    + " AND r.tenant = t.name)\n"
+                    + QUOTA
+                    + """
+                    ORDER BY t.turn LIMIT 1 FOR NO KEY UPDATE OF t SKIP LOCKED
+                    """;
+
     private static final String[] EMPTY = {};
     private final String[] fingerprints;
     private String[] blockedBuckets = EMPTY;
