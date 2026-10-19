@@ -98,11 +98,24 @@ final class DispatchQueue {
         fingerprints = catalog.fingerprints();
     }
 
+    void skipBucket(String name) {
+        blockedBuckets = append(blockedBuckets, name);
+    }
+
     private static String[] append(String[] excluded, String value) {
         var result = Arrays.copyOf(excluded, excluded.length + 1);
         result[excluded.length] = value;
         return result;
     }
+
+    record Job(
+            UUID runId,
+            String workflow,
+            int version,
+            String name,
+            int cost,
+            String bucket,
+            boolean hedge) {}
 
     /**
      * A round stops at the first affordable head; only a completely unfunded round visits every
