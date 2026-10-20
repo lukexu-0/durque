@@ -47,4 +47,26 @@ final class Dispatch {
     }
 
     private record Reservation(double remaining, Instant measuredAt) {}
+
+    private static Optional<Reservation> reserve(Connection c, String name) throws SQLException {
+        // Lock before measuring elapsed time. The earlier queue predicate is only a hint:
+        // a competing dispatcher may have used the last token in the meantime.
+        return Db.one(
+                c,
+                """
+                WITH locked AS MATERIALIZED (
+                    SELECT * FROM durque.buckets WHERE name = ? FOR UPDATE SKIP LOCKED
+                ), balance AS MATERIALIZED (
+                    SELECT m.tick AS measured_at,
+                """
+                        + DispatchQueue.REFILLED
+                        + """
+                                   AS available
+                            FROM locked b CROSS JOIN LATERAL (SELECT greatest(b.updated_at, clock_timestamp()) AS tick) m
+                        )
+                        SELECT available - 1 AS remaining, measured_at FROM balance WHERE available >= 1
+                        """,
+                rs -> new Reservation(rs.getDouble("remaining"), Db.instant(rs, "measured_at")),
+                name);
+    }
 }
