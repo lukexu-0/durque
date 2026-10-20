@@ -69,4 +69,33 @@ final class Dispatch {
                 rs -> new Reservation(rs.getDouble("remaining"), Db.instant(rs, "measured_at")),
                 name);
     }
+
+    static boolean heartbeat(Connection c, Lease lease, Duration duration) throws SQLException {
+        // Measure time after locking: an UPDATE predicate alone could pass, then wait on a
+        // checkpoint until after the lease had expired without the attempt row changing.
+        return Db.update(
+                        c,
+                        """
+                        WITH owned AS MATERIALIZED (
+                            SELECT fence, expires_at FROM durque.attempts
+                            WHERE fence = ? AND worker = ? AND run_id = ? AND step = ? AND attempt = ?
+                              AND speculative = ? AND compensating = ? AND status = 'ACTIVE'
+                            FOR UPDATE
+                        ), pulse AS MATERIALIZED (
+                            SELECT fence, expires_at, clock_timestamp() AS tick FROM owned
+                        )
+                        UPDATE durque.attempts a SET
+                            expires_at = greatest(p.expires_at, p.tick + ? * interval '1 millisecond')
+                        FROM pulse p WHERE a.fence = p.fence AND p.expires_at > p.tick
+                        """,
+                        lease.fence(),
+                        lease.worker(),
+                        lease.runId(),
+                        lease.step(),
+                        lease.attempt(),
+                        lease.speculative(),
+                        lease.compensating(),
+                        duration.toMillis())
+                == 1;
+    }
 }
