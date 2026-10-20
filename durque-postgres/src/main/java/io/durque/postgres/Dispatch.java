@@ -45,4 +45,6 @@ final class Dispatch {
                 policy.tokensPerSecond(),
                 policy.capacity());
     }
+
+    private record Reservation(double remaining, Instant measuredAt) {}
 }
