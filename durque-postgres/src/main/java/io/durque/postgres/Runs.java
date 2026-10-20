@@ -107,4 +107,34 @@ final class Runs {
                 Db.instant(header, "updated_at"),
                 steps);
     }
+
+    /**
+     * The planner only needs branch labels, attempt counts and status, not potentially large
+     * payloads.
+     */
+    static Map<String, StepView> states(Connection c, UUID id) throws SQLException {
+        var steps = new HashMap<String, StepView>();
+        try (var query =
+                c.prepareStatement(
+                        "SELECT name, status, attempt, route FROM durque.steps WHERE run_id = ?")) {
+            query.setObject(1, id);
+            try (var row = query.executeQuery()) {
+                while (row.next()) {
+                    String name = row.getString(1);
+                    steps.put(
+                            name,
+                            new StepView(
+                                    name,
+                                    StepStatus.valueOf(row.getString(2)),
+                                    row.getInt(3),
+                                    null,
+                                    row.getString(4),
+                                    null,
+                                    null,
+                                    null));
+                }
+            }
+        }
+        return steps;
+    }
 }
