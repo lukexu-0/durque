@@ -24,6 +24,22 @@ final class Runs {
         return Db.one(c, "SELECT * FROM durque.runs WHERE id = ?", row -> view(c, row), id);
     }
 
+    static RunView at(Connection c, UUID id, long revision) throws SQLException {
+        return Db.one(
+                        c,
+                        """
+                        SELECT r.id, r.tenant, r.workflow, r.version, r.request_key, r.input, r.parent_id,
+                               r.parent_revision, r.created_at, h.revision, h.status, h.at AS updated_at
+                        FROM durque.history h JOIN durque.runs r ON r.id = h.run_id
+                        WHERE h.run_id = ? AND h.revision = ?
+                        """,
+                        row -> view(c, row),
+                        id,
+                        revision)
+                .orElseThrow(() ->
+                        new NoSuchElementException("Unknown revision: " + id + "@" + revision));
+    }
+
     static List<HistoryEntry> history(Connection c, UUID id) throws SQLException {
         var entries =
                 Db.list(
