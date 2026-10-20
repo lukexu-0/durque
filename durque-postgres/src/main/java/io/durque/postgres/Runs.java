@@ -138,6 +138,11 @@ final class Runs {
         return steps;
     }
 
+    static void record(Connection c, UUID id, String event, String step, String detail)
+            throws SQLException {
+        record(c, id, event, step, detail, List.of());
+    }
+
     static void record(
             Connection c,
             UUID id,
