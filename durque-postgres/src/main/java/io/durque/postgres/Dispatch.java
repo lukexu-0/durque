@@ -139,4 +139,52 @@ final class Dispatch {
                 catalog.fingerprints(),
                 Instant.MAX.getEpochSecond() + 1);
     }
+
+    private static Optional<Lease> start(
+            Connection c,
+            DispatchQueue.Job job,
+            String worker,
+            Duration lease,
+            Instant primaryExpiry)
+            throws SQLException {
+        return Db.one(
+                c,
+                """
+                WITH moment AS MATERIALIZED (SELECT clock_timestamp() AS tick),
+                started AS (
+                    INSERT INTO durque.attempts
+                        (run_id, step, attempt, worker, speculative, compensating, status, started_at, expires_at)
+                    SELECT s.run_id, s.name, s.attempt + CASE WHEN s.status = 'RUNNING' THEN 0 ELSE 1 END,
+                           ?, s.status = 'RUNNING', s.status = 'COMPENSATION_READY', 'ACTIVE', m.tick,
+                           m.tick + ? * interval '1 millisecond'
+                    FROM durque.steps s CROSS JOIN moment m
+                    WHERE s.run_id = ? AND s.name = ? AND (s.status <> 'RUNNING' OR m.tick < ?::timestamptz)
+                    RETURNING *
+                )
+                UPDATE durque.steps s SET
+                    status = CASE WHEN a.compensating THEN 'COMPENSATING' ELSE 'RUNNING' END,
+                    attempt = a.attempt, due_at = NULL,
+                    hedge_at = CASE WHEN NOT a.speculative AND NOT a.compensating
+                                    THEN a.started_at + s.speculate_ms * interval '1 millisecond' END
+                FROM started a WHERE s.run_id = a.run_id AND s.name = a.step
+                RETURNING a.attempt, a.fence, a.speculative, a.compensating, a.expires_at
+                """,
+                rs ->
+                        new Lease(
+                                job.runId(),
+                                job.workflow(),
+                                job.version(),
+                                job.name(),
+                                rs.getInt("attempt"),
+                                rs.getLong("fence"),
+                                worker,
+                                rs.getBoolean("speculative"),
+                                rs.getBoolean("compensating"),
+                                Db.instant(rs, "expires_at")),
+                worker,
+                lease.toMillis(),
+                job.runId(),
+                job.name(),
+                primaryExpiry);
+    }
 }
