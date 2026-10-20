@@ -24,4 +24,25 @@ final class Dispatch {
                 policy.weight(),
                 policy.maxInFlight());
     }
+
+    static void bucket(Connection c, String name, BucketPolicy policy) throws SQLException {
+        // Settle elapsed time at the previous rate and capacity. Reapplying configuration
+        // (for example, at JVM startup) must not be a way to bypass the shared budget.
+        Db.update(
+                c,
+                """
+                INSERT INTO durque.buckets AS b (name, capacity, tokens_per_second, tokens, updated_at)
+                VALUES (?, ?, ?, ?, clock_timestamp())
+                ON CONFLICT (name) DO UPDATE SET
+                    tokens = least(excluded.capacity, b.capacity, b.tokens::numeric +
+                        greatest(0, extract(epoch FROM excluded.updated_at - b.updated_at))
+                        * b.tokens_per_second::numeric),
+                    updated_at = greatest(b.updated_at, excluded.updated_at),
+                    capacity = excluded.capacity, tokens_per_second = excluded.tokens_per_second
+                """,
+                name,
+                policy.capacity(),
+                policy.tokensPerSecond(),
+                policy.capacity());
+    }
 }
