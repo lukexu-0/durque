@@ -41,4 +41,50 @@ final class Runs {
         }
         return entries;
     }
+
+    private static RunView view(Connection c, ResultSet header) throws SQLException {
+        UUID id = header.getObject("id", UUID.class);
+        long revision = header.getLong("revision");
+        // Bound the second query by the immutable header revision even under READ COMMITTED.
+        var steps = new HashMap<String, StepView>();
+        try (var query =
+                c.prepareStatement(
+                        """
+                        SELECT DISTINCT ON (name) name, status, attempt, output, route, checkpoint, error, due_at
+                        FROM durque.step_history WHERE run_id = ? AND revision <= ?
+                        ORDER BY name, revision DESC
+                        """)) {
+            Db.bind(query, id, revision);
+            try (var row = query.executeQuery()) {
+                while (row.next()) {
+                    String name = row.getString("name");
+                    steps.put(
+                            name,
+                            new StepView(
+                                    name,
+                                    StepStatus.valueOf(row.getString("status")),
+                                    row.getInt("attempt"),
+                                    row.getString("output"),
+                                    row.getString("route"),
+                                    row.getString("checkpoint"),
+                                    row.getString("error"),
+                                    Db.instant(row, "due_at")));
+                }
+            }
+        }
+        return new RunView(
+                id,
+                header.getString("tenant"),
+                header.getString("workflow"),
+                header.getInt("version"),
+                header.getString("request_key"),
+                header.getString("input"),
+                RunStatus.valueOf(header.getString("status")),
+                revision,
+                header.getObject("parent_id", UUID.class),
+                header.getObject("parent_revision", Long.class),
+                Db.instant(header, "created_at"),
+                Db.instant(header, "updated_at"),
+                steps);
+    }
 }
