@@ -137,4 +137,41 @@ final class Runs {
         }
         return steps;
     }
+
+    static void record(
+            Connection c,
+            UUID id,
+            String event,
+            String step,
+            String detail,
+            Collection<String> changed)
+            throws SQLException {
+        // Creation/fork records every node. Other events touch the subject plus the planner's
+        // delta.
+        String filter = step == null ? "" : " WHERE s.name = ? OR s.name = ANY (?::text[])";
+        try (var query =
+                c.prepareStatement(
+                        """
+                        WITH bumped AS (
+                            UPDATE durque.runs SET revision = revision + 1, updated_at = clock_timestamp()
+                            WHERE id = ? RETURNING id, revision, updated_at, status
+                        ), header AS (
+                            INSERT INTO durque.history (run_id, revision, at, status, event, step, detail)
+                            SELECT id, revision, updated_at, status, ?, ?, ? FROM bumped RETURNING run_id, revision
+                        )
+                        INSERT INTO durque.step_history
+                            (run_id, name, revision, status, attempt, output, route, checkpoint, error, due_at)
+                        SELECT s.run_id, s.name, h.revision, s.status, s.attempt, s.output, s.route,
+                               s.checkpoint, s.error, s.due_at
+                        FROM durque.steps s JOIN header h ON h.run_id = s.run_id
+                        """
+                                + filter)) {
+            Db.bind(query, id, event, step, detail);
+            if (step != null) {
+                query.setString(5, step);
+                query.setObject(6, changed.toArray(String[]::new));
+            }
+            query.executeUpdate();
+        }
+    }
 }
