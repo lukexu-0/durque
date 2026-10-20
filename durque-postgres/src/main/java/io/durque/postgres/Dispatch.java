@@ -140,6 +140,64 @@ final class Dispatch {
                 Instant.MAX.getEpochSecond() + 1);
     }
 
+    static Optional<Lease> claim(Connection c, Catalog catalog, String worker, Duration lease)
+            throws SQLException {
+        var queue = new DispatchQueue(catalog);
+        while (true) {
+            var round = queue.next(c);
+            if (round.isEmpty()) {
+                return Optional.empty();
+            }
+            var job = round.get().job();
+            Instant primaryExpiry = null;
+            if (job.hedge()) {
+                var primary =
+                        Db.one(
+                                c,
+                                """
+                                SELECT expires_at FROM durque.attempts
+                                WHERE run_id = ? AND step = ? AND NOT speculative AND status = 'ACTIVE'
+                                  AND expires_at > clock_timestamp()
+                                FOR UPDATE SKIP LOCKED
+                                """,
+                                rs -> Db.instant(rs, "expires_at"),
+                                job.runId(),
+                                job.name());
+                if (primary.isEmpty()) {
+                    queue.skipHedge(job);
+                    continue;
+                }
+                primaryExpiry = primary.get();
+            }
+            Reservation reservation = null;
+            if (job.bucket() != null) {
+                var available = reserve(c, job.bucket());
+                if (available.isEmpty()) {
+                    queue.skipBucket(job.bucket());
+                    continue;
+                }
+                reservation = available.get();
+            }
+            var started = start(c, job, worker, lease, primaryExpiry);
+            if (started.isEmpty()) {
+                // A hedge's primary expired between selecting it and taking the final lock.
+                queue.skipHedge(job);
+                continue;
+            }
+            if (reservation != null) {
+                Db.update(
+                        c,
+                        "UPDATE durque.buckets SET tokens = ?, updated_at = ? WHERE name = ?",
+                        reservation.remaining(),
+                        reservation.measuredAt(),
+                        job.bucket());
+            }
+            round.get().settle(c);
+            Runs.record(c, job.runId(), job.hedge() ? "SPECULATED" : "CLAIMED", job.name(), worker);
+            return started;
+        }
+    }
+
     private static Optional<Lease> start(
             Connection c,
             DispatchQueue.Job job,
