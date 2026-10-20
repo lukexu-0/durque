@@ -20,6 +20,10 @@ import java.util.UUID;
 final class Runs {
     private Runs() {}
 
+    static Optional<RunView> find(Connection c, UUID id) throws SQLException {
+        return Db.one(c, "SELECT * FROM durque.runs WHERE id = ?", row -> view(c, row), id);
+    }
+
     static List<HistoryEntry> history(Connection c, UUID id) throws SQLException {
         var entries =
                 Db.list(
