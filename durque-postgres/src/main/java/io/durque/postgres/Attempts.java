@@ -27,4 +27,17 @@ final class Attempts {
               AND a.speculative = ? AND a.compensating = ? AND r.fingerprint = ?
               AND a.status = 'ACTIVE' AND a.expires_at > clock_timestamp()
             """;
+
+    private static Object[] identity(Lease lease, Workflow workflow) {
+        return new Object[] {
+            lease.fence(),
+            lease.runId(),
+            lease.step(),
+            lease.worker(),
+            lease.attempt(),
+            lease.speculative(),
+            lease.compensating(),
+            workflow.fingerprint()
+        };
+    }
 }
