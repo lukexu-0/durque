@@ -1,0 +1,30 @@
+package io.durque.postgres;
+
+import io.durque.scheduling.TimingWheel;
+import java.time.Duration;
+import java.time.Instant;
+import java.util.List;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.ScheduledFuture;
+import java.util.concurrent.TimeUnit;
+
+/** One wheel per pool; never run JDBC on the clock thread or keep ticking an empty wheel. */
+final class WorkerTimers implements AutoCloseable {
+    private static final long TICK_MILLIS = 10;
+    private final TimingWheel<Runnable> wheel =
+            new TimingWheel<>(Duration.ofMillis(TICK_MILLIS), now());
+    private final ScheduledExecutorService clock;
+    private final ExecutorService callbacks;
+    private ScheduledFuture<?> ticking;
+
+    WorkerTimers(String id) {
+        clock =
+                Executors.newSingleThreadScheduledExecutor(
+                        Thread.ofVirtual().name("durque-clock-" + id).factory());
+        callbacks =
+                Executors.newThreadPerTaskExecutor(
+                        Thread.ofVirtual().name("durque-timer-" + id + "-", 0).factory());
+    }
+}
