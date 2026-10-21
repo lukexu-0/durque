@@ -149,4 +149,45 @@ final class Attempts {
             throw new EffectException(e);
         }
     }
+
+    static boolean complete(Connection c, Workflow workflow, Lease lease, StepResult result)
+            throws SQLException {
+        if (!lock(c, workflow, lease)) {
+            return false;
+        }
+        Db.update(
+                c,
+                """
+                UPDATE durque.attempts SET status = CASE WHEN fence = ? THEN 'SUCCEEDED' ELSE 'REVOKED' END,
+                    finished_at = clock_timestamp() WHERE run_id = ? AND step = ? AND status = 'ACTIVE'
+                """,
+                lease.fence(),
+                lease.runId(),
+                lease.step());
+        apply(c, result.effect());
+        if (lease.compensating()) {
+            Db.update(
+                    c,
+                    """
+                    UPDATE durque.steps SET status = 'COMPENSATED', error = NULL
+                    WHERE run_id = ? AND name = ?
+                    """,
+                    lease.runId(),
+                    lease.step());
+        } else {
+            Db.update(
+                    c,
+                    """
+                    UPDATE durque.steps SET status = 'SUCCEEDED', output = ?, route = ?, error = NULL, hedge_at = NULL
+                    WHERE run_id = ? AND name = ?
+                    """,
+                    result.output(),
+                    result.route(),
+                    lease.runId(),
+                    lease.step());
+        }
+        Transitions.advance(
+                c, workflow, lease, lease.compensating() ? "COMPENSATED" : "SUCCEEDED", null);
+        return true;
+    }
 }
