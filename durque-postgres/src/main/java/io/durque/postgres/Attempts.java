@@ -41,6 +41,51 @@ final class Attempts {
         };
     }
 
+    static StepContext context(Connection c, Workflow workflow, Lease lease, Checkpointer save)
+            throws SQLException {
+        var step = workflow.step(lease.step());
+        return Db.one(
+                        c,
+                        "SELECT r.tenant, r.input, s.checkpoint, s.output " + LIVE,
+                        row -> {
+                            var outputs = new HashMap<String, String>();
+                            if (!step.dependencies().isEmpty()) {
+                                try (var query =
+                                        c.prepareStatement(
+                                                """
+                                                SELECT name, output FROM durque.steps
+                                                WHERE run_id = ? AND name = ANY (?::text[]) AND output IS NOT NULL
+                                                """)) {
+                                    Db.bind(
+                                            query,
+                                            lease.runId(),
+                                            step.dependencies().toArray(String[]::new));
+                                    try (var parents = query.executeQuery()) {
+                                        while (parents.next()) {
+                                            outputs.put(parents.getString(1), parents.getString(2));
+                                        }
+                                    }
+                                }
+                            }
+                            if (lease.compensating()) {
+                                outputs.put(lease.step(), row.getString("output"));
+                            }
+                            return new StepContext(
+                                    lease.runId(),
+                                    row.getString("tenant"),
+                                    row.getString("input"),
+                                    lease.step(),
+                                    lease.attempt(),
+                                    lease.fence(),
+                                    lease.compensating(),
+                                    outputs,
+                                    row.getString("checkpoint"),
+                                    save);
+                        },
+                        identity(lease, workflow))
+                .orElseThrow(() -> lost(lease));
+    }
+
     private static LostLeaseException lost(Lease lease) {
         return new LostLeaseException("Lease no longer active: " + lease.fence());
     }
