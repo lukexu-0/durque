@@ -17,4 +17,14 @@ import java.util.Objects;
  */
 final class Attempts {
     private Attempts() {}
+
+    private static final String LIVE =
+            """
+            FROM durque.attempts a
+            JOIN durque.runs r ON r.id = a.run_id
+            JOIN durque.steps s ON s.run_id = a.run_id AND s.name = a.step
+            WHERE a.fence = ? AND a.run_id = ? AND a.step = ? AND a.worker = ? AND a.attempt = ?
+              AND a.speculative = ? AND a.compensating = ? AND r.fingerprint = ?
+              AND a.status = 'ACTIVE' AND a.expires_at > clock_timestamp()
+            """;
 }
