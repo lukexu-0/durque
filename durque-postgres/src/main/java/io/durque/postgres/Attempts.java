@@ -106,4 +106,12 @@ final class Attempts {
                                 identity(lease, workflow))
                         .isPresent();
     }
+
+    private static void apply(Connection c, SqlEffect effect) {
+        try {
+            effect.apply(c);
+        } catch (SQLException | RuntimeException e) {
+            throw new EffectException(e);
+        }
+    }
 }
