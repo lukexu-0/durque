@@ -89,4 +89,21 @@ final class Attempts {
     private static LostLeaseException lost(Lease lease) {
         return new LostLeaseException("Lease no longer active: " + lease.fence());
     }
+
+    private static boolean lock(Connection c, Workflow workflow, Lease lease) throws SQLException {
+        // Always acquire the run first. Re-evaluate the fence and deadline *after* any wait on it.
+        // With both locks held, neither a new claim nor reconciliation can pass this commit point.
+        return Db.one(
+                                c,
+                                "SELECT id FROM durque.runs WHERE id = ? FOR UPDATE",
+                                row -> true,
+                                lease.runId())
+                        .isPresent()
+                && Db.one(
+                                c,
+                                "SELECT 1 " + LIVE + " FOR UPDATE OF a",
+                                row -> true,
+                                identity(lease, workflow))
+                        .isPresent();
+    }
 }
