@@ -40,4 +40,8 @@ final class Attempts {
             workflow.fingerprint()
         };
     }
+
+    private static LostLeaseException lost(Lease lease) {
+        return new LostLeaseException("Lease no longer active: " + lease.fence());
+    }
 }
