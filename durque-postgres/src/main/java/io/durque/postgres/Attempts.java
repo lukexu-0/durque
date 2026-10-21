@@ -107,6 +107,41 @@ final class Attempts {
                         .isPresent();
     }
 
+    static void checkpoint(
+            Connection c, Workflow workflow, Lease lease, String progress, SqlEffect effect)
+            throws SQLException {
+        Objects.requireNonNull(progress, "progress");
+        if (!lock(c, workflow, lease)) {
+            throw lost(lease);
+        }
+        if (!lease.compensating() && workflow.step(lease.step()).speculateAfter() != null) {
+            throw new IllegalStateException(
+                    "Intermediate writes require an exclusive, non-speculative step");
+        }
+        int first =
+                Db.update(
+                        c,
+                        """
+                        INSERT INTO durque.checkpoints (run_id, step, compensating, token_hash, revision)
+                        SELECT id, ?, ?, sha256(convert_to(?::text, 'UTF8')), revision + 1
+                        FROM durque.runs WHERE id = ? ON CONFLICT DO NOTHING
+                        """,
+                        lease.step(),
+                        lease.compensating(),
+                        progress,
+                        lease.runId());
+        if (first != 0) {
+            apply(c, effect);
+            Db.update(
+                    c,
+                    "UPDATE durque.steps SET checkpoint = ? WHERE run_id = ? AND name = ?",
+                    progress,
+                    lease.runId(),
+                    lease.step());
+            Runs.record(c, lease.runId(), "CHECKPOINT", lease.step(), null);
+        }
+    }
+
     private static void apply(Connection c, SqlEffect effect) {
         try {
             effect.apply(c);
