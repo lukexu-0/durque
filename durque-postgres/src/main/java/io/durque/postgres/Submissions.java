@@ -16,6 +16,18 @@ import java.util.UUID;
 final class Submissions {
     private Submissions() {}
 
+    static UUID fork(Connection c, Catalog catalog, UUID id, long revision, String key)
+            throws SQLException {
+        RunView source = Runs.at(c, id, revision);
+        if (source.status() != RunStatus.RUNNING && source.status() != RunStatus.SUCCEEDED) {
+            throw new IllegalArgumentException("Fork a revision before failure or compensation");
+        }
+        var request =
+                new Submission(
+                        source.tenant(), source.workflow(), source.version(), key, source.input());
+        return create(c, catalog, request, source);
+    }
+
     static UUID create(Connection c, Catalog catalog, Submission request, RunView parent)
             throws SQLException {
         // Resolve a duplicate *before* looking up the latest code; the original version may be
