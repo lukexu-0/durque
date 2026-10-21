@@ -27,4 +27,9 @@ final class WorkerTimers implements AutoCloseable {
                 Executors.newThreadPerTaskExecutor(
                         Thread.ofVirtual().name("durque-timer-" + id + "-", 0).factory());
     }
+
+    // The wheel represents elapsed time. A wall-clock correction must not stall lease renewal.
+    static Instant now() {
+        return Instant.EPOCH.plusNanos(System.nanoTime());
+    }
 }
