@@ -32,4 +32,13 @@ final class WorkerTimers implements AutoCloseable {
     static Instant now() {
         return Instant.EPOCH.plusNanos(System.nanoTime());
     }
+
+    synchronized void schedule(Runnable callback, Instant deadline) {
+        wheel.schedule(callback, deadline);
+        if (ticking == null) {
+            ticking =
+                    clock.scheduleWithFixedDelay(
+                            this::tick, TICK_MILLIS, TICK_MILLIS, TimeUnit.MILLISECONDS);
+        }
+    }
 }
