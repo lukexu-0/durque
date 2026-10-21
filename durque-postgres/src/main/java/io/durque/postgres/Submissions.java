@@ -16,6 +16,61 @@ import java.util.UUID;
 final class Submissions {
     private Submissions() {}
 
+    static UUID create(Connection c, Catalog catalog, Submission request, RunView parent)
+            throws SQLException {
+        // Resolve a duplicate *before* looking up the latest code; the original version may be
+        // retired.
+        var duplicate = existing(c, request, parent);
+        if (duplicate.isPresent()) {
+            return duplicate.get();
+        }
+        Workflow workflow = catalog.require(request.workflow(), request.version());
+        Catalog.pin(c, workflow);
+        Db.update(
+                c,
+                "INSERT INTO durque.tenants (name) VALUES (?) ON CONFLICT DO NOTHING",
+                request.tenant());
+        var inserted =
+                Db.one(
+                        c,
+                        """
+                        INSERT INTO durque.runs
+                            (tenant, workflow, version, fingerprint, request_key, input, status, parent_id, parent_revision)
+                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        ON CONFLICT (tenant, request_key) DO NOTHING RETURNING id
+                        """,
+                        row -> row.getObject(1, UUID.class),
+                        request.tenant(),
+                        workflow.name(),
+                        workflow.version(),
+                        workflow.fingerprint(),
+                        request.key(),
+                        request.input(),
+                        parent == null ? RunStatus.RUNNING : parent.status(),
+                        parent == null ? null : parent.id(),
+                        parent == null ? null : parent.revision());
+        if (inserted.isEmpty()) {
+            // ON CONFLICT waited for the winner. A new statement sees it at READ COMMITTED.
+            return existing(c, request, parent).orElseThrow();
+        }
+        UUID id = inserted.get();
+        initialize(c, id, workflow, parent);
+        if (parent != null) {
+            Db.update(
+                    c,
+                    """
+                    INSERT INTO durque.checkpoints (run_id, step, compensating, token_hash, revision)
+                    SELECT ?, step, false, token_hash, 1 FROM durque.checkpoints
+                    WHERE run_id = ? AND revision <= ? AND NOT compensating
+                    """,
+                    id,
+                    parent.id(),
+                    parent.revision());
+        }
+        Runs.record(c, id, parent == null ? "SUBMITTED" : "FORKED", null, null);
+        return id;
+    }
+
     private static Optional<UUID> existing(Connection c, Submission request, RunView parent)
             throws SQLException {
         return Db.one(
