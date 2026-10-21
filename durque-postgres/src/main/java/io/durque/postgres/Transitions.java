@@ -11,6 +11,51 @@ import java.sql.SQLException;
 final class Transitions {
     private Transitions() {}
 
+    static void unsuccessful(
+            Connection c, Workflow workflow, Lease lease, String event, String detail)
+            throws SQLException {
+        // A hedge and its primary share one retry budget. Only the last failure closes the round.
+        if (Db.one(
+                        c,
+                        """
+                        SELECT 1 FROM durque.attempts WHERE run_id = ? AND step = ? AND status = 'ACTIVE'
+                        """,
+                        row -> true,
+                        lease.runId(),
+                        lease.step())
+                .isPresent()) {
+            Runs.record(c, lease.runId(), event, lease.step(), detail);
+            return;
+        }
+        var step = workflow.step(lease.step());
+        if (lease.attempt() < step.maxAttempts()) {
+            Db.update(
+                    c,
+                    """
+                    UPDATE durque.steps SET status = ?, error = ?, hedge_at = NULL,
+                        due_at = clock_timestamp() + ? * interval '1 millisecond'
+                    WHERE run_id = ? AND name = ?
+                    """,
+                    lease.compensating() ? StepStatus.COMPENSATION_READY : StepStatus.READY,
+                    detail,
+                    step.backoff(lease.attempt()).toMillis(),
+                    lease.runId(),
+                    lease.step());
+            Runs.record(c, lease.runId(), event, lease.step(), detail);
+            return;
+        }
+        Db.update(
+                c,
+                """
+                UPDATE durque.steps SET status = ?, error = ?, hedge_at = NULL WHERE run_id = ? AND name = ?
+                """,
+                lease.compensating() ? StepStatus.COMPENSATION_FAILED : StepStatus.FAILED,
+                detail,
+                lease.runId(),
+                lease.step());
+        advance(c, workflow, lease, event, detail);
+    }
+
     static void advance(Connection c, Workflow workflow, Lease lease, String event, String detail)
             throws SQLException {
         var status = lease.compensating() ? RunStatus.COMPENSATING : RunStatus.RUNNING;
