@@ -43,4 +43,45 @@ final class Submissions {
                 request.tenant(),
                 request.key());
     }
+
+    private static void initialize(Connection c, UUID id, Workflow workflow, RunView source)
+            throws SQLException {
+        try (var insert =
+                c.prepareStatement(
+                        """
+                        INSERT INTO durque.steps
+                            (run_id, name, status, output, route, checkpoint, due_at, cost, bucket, speculate_ms)
+                        VALUES (?, ?, ?, ?, ?, ?, CASE WHEN ? THEN coalesce(?::timestamptz,
+                            clock_timestamp() + ? * interval '1 millisecond') END, ?, ?, ?)
+                        """)) {
+            for (var step : workflow.steps().values()) {
+                var prior = source == null ? null : source.steps().get(step.name());
+                // A fork never takes over a parent's lease, attempt budget, or compensation rights.
+                StepStatus status =
+                        prior == null
+                                ? (step.dependencies().isEmpty()
+                                        ? StepStatus.READY
+                                        : StepStatus.WAITING)
+                                : (prior.status() == StepStatus.RUNNING
+                                        ? StepStatus.READY
+                                        : prior.status());
+                Db.bind(
+                        insert,
+                        id,
+                        step.name(),
+                        status,
+                        prior == null ? null : prior.output(),
+                        prior == null ? null : prior.route(),
+                        prior == null ? null : prior.checkpoint(),
+                        status == StepStatus.READY,
+                        prior == null ? null : prior.dueAt(),
+                        prior == null ? step.delay().toMillis() : 0L,
+                        step.cost(),
+                        step.bucket(),
+                        step.speculateAfter() == null ? null : step.speculateAfter().toMillis());
+                insert.addBatch();
+            }
+            insert.executeBatch();
+        }
+    }
 }
