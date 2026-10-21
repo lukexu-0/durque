@@ -190,4 +190,25 @@ final class Attempts {
                 c, workflow, lease, lease.compensating() ? "COMPENSATED" : "SUCCEEDED", null);
         return true;
     }
+
+    static boolean fail(Connection c, Workflow workflow, Lease lease, Throwable failure)
+            throws SQLException {
+        if (!lock(c, workflow, lease)) {
+            return false;
+        }
+        String detail = failure.toString().replace((char) 0, ' ');
+        if (detail.length() > 2048) {
+            detail = detail.substring(0, 2048);
+        }
+        Db.update(
+                c,
+                """
+                UPDATE durque.attempts SET status = 'FAILED', error = ?, finished_at = clock_timestamp()
+                WHERE fence = ?
+                """,
+                detail,
+                lease.fence());
+        Transitions.unsuccessful(c, workflow, lease, "FAILED", detail);
+        return true;
+    }
 }
