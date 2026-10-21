@@ -211,4 +211,50 @@ final class Attempts {
         Transitions.unsuccessful(c, workflow, lease, "FAILED", detail);
         return true;
     }
+
+    static int reconcile(Connection c, Catalog catalog, int limit) throws SQLException {
+        // The stable timestamp is an index bound only. The conditional UPDATE below arbitrates a
+        // concurrent heartbeat; a task already revoked by another transition is never resurrected.
+        var candidates =
+                Db.list(
+                        c,
+                        """
+                        SELECT a.run_id, r.workflow, r.version, a.step, a.attempt, a.fence, a.worker,
+                               a.speculative, a.compensating, a.expires_at
+                        FROM durque.attempts a JOIN durque.runs r ON r.id = a.run_id
+                        WHERE a.status = 'ACTIVE' AND a.expires_at <= statement_timestamp()
+                            AND r.fingerprint = ANY (?::text[])
+                        ORDER BY a.expires_at, a.fence LIMIT ? FOR UPDATE OF r SKIP LOCKED
+                        """,
+                        row ->
+                                new Lease(
+                                        row.getObject(1, java.util.UUID.class),
+                                        row.getString(2),
+                                        row.getInt(3),
+                                        row.getString(4),
+                                        row.getInt(5),
+                                        row.getLong(6),
+                                        row.getString(7),
+                                        row.getBoolean(8),
+                                        row.getBoolean(9),
+                                        Db.instant(row, "expires_at")),
+                        catalog.fingerprints(),
+                        limit);
+        int reclaimed = 0;
+        for (var lease : candidates) {
+            if (Db.update(
+                            c,
+                            """
+                            UPDATE durque.attempts SET status = 'EXPIRED', finished_at = clock_timestamp()
+                            WHERE fence = ? AND status = 'ACTIVE' AND expires_at <= clock_timestamp()
+                            """,
+                            lease.fence())
+                    == 1) {
+                var workflow = catalog.require(lease.workflow(), lease.version());
+                Transitions.unsuccessful(c, workflow, lease, "EXPIRED", "Lease expired");
+                reclaimed++;
+            }
+        }
+        return reclaimed;
+    }
 }
