@@ -1,0 +1,31 @@
+package io.durque.postgres;
+
+import io.durque.BucketPolicy;
+import io.durque.HistoryEntry;
+import io.durque.RunView;
+import io.durque.SqlEffect;
+import io.durque.StepResult;
+import io.durque.Submission;
+import io.durque.TenantPolicy;
+import io.durque.Worker;
+import io.durque.WorkerConfig;
+import io.durque.WorkerObserver;
+import io.durque.Workflow;
+import io.durque.internal.Text;
+import java.sql.Connection;
+import java.sql.SQLException;
+import java.time.Duration;
+import java.time.Instant;
+import java.util.Collection;
+import java.util.List;
+import java.util.Objects;
+import java.util.Optional;
+import java.util.UUID;
+import javax.sql.DataSource;
+import org.flywaydb.core.Flyway;
+
+/** Thread-safe embedded engine. The caller owns its DataSource and every started Worker. */
+public final class Durque {
+    private final DataSource source;
+    private final Catalog catalog;
+}
