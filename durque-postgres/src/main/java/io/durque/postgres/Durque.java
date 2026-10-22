@@ -29,6 +29,12 @@ public final class Durque {
     private final DataSource source;
     private final Catalog catalog;
 
+    public Durque(DataSource dataSource, Collection<Workflow> workflows) {
+        source = Objects.requireNonNull(dataSource);
+        catalog = new Catalog(workflows);
+        migrate(source);
+    }
+
     public static void migrate(DataSource dataSource) {
         Flyway.configure()
                 .dataSource(dataSource)
