@@ -130,4 +130,10 @@ public final class Durque {
                     return null;
                 });
     }
+
+    /** False means the attempt lost authority; in that case the result's effect was not invoked. */
+    public boolean complete(Lease lease, StepResult result) {
+        var workflow = catalog.require(lease.workflow(), lease.version());
+        return Db.tx(source, c -> Attempts.complete(c, workflow, lease, result));
+    }
 }
