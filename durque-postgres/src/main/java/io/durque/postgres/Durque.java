@@ -44,4 +44,9 @@ public final class Durque {
                 .load()
                 .migrate();
     }
+
+    /** Idempotent within a tenant. A conflicting use of the same key is rejected. */
+    public UUID submit(Submission request) {
+        return Db.tx(source, c -> Submissions.create(c, catalog, request, null));
+    }
 }
