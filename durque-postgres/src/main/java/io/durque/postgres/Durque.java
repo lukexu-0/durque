@@ -102,6 +102,23 @@ public final class Durque {
                 });
     }
 
+    /** Execute action code without holding a connection, run lock, or database transaction. */
+    public StepResult invoke(Lease lease) throws Exception {
+        var workflow = catalog.require(lease.workflow(), lease.version());
+        var context =
+                Db.tx(
+                        source,
+                        c ->
+                                Attempts.context(
+                                        c,
+                                        workflow,
+                                        lease,
+                                        (progress, effect) -> checkpoint(lease, progress, effect)));
+        var step = workflow.step(lease.step());
+        var action = lease.compensating() ? step.compensation() : step.action();
+        return Objects.requireNonNull(action.run(context), "Action returned null");
+    }
+
     /** Commit a progress token and its effect together; duplicate tokens never reapply a write. */
     public void checkpoint(Lease lease, String progress, SqlEffect effect) {
         Text.validate(progress, "progress");
