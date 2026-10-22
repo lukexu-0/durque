@@ -62,4 +62,12 @@ public final class Durque {
             throw Db.failure(e);
         }
     }
+
+    public Optional<RunView> find(UUID id) {
+        return Db.tx(source, c -> Runs.find(c, id));
+    }
+
+    public RunView at(UUID id, long revision) {
+        return Db.tx(source, c -> Runs.at(c, id, revision));
+    }
 }
