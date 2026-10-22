@@ -81,4 +81,14 @@ public final class Durque {
     public UUID fork(UUID id, long revision, String newKey) {
         return Db.tx(source, c -> Submissions.fork(c, catalog, id, revision, newKey));
     }
+
+    public void configureTenant(String name, TenantPolicy policy) {
+        Text.identifier(name, "tenant");
+        Db.tx(
+                source,
+                c -> {
+                    Dispatch.tenant(c, name, policy);
+                    return null;
+                });
+    }
 }
