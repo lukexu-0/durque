@@ -70,4 +70,15 @@ public final class Durque {
     public RunView at(UUID id, long revision) {
         return Db.tx(source, c -> Runs.at(c, id, revision));
     }
+
+    public List<HistoryEntry> history(UUID id) {
+        return Db.tx(source, c -> Runs.history(c, id));
+    }
+
+    /**
+     * Branch saved state, not application data. New work gets a new run identity and fresh fences.
+     */
+    public UUID fork(UUID id, long revision, String newKey) {
+        return Db.tx(source, c -> Submissions.fork(c, catalog, id, revision, newKey));
+    }
 }
