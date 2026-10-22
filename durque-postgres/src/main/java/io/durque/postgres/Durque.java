@@ -136,4 +136,9 @@ public final class Durque {
         var workflow = catalog.require(lease.workflow(), lease.version());
         return Db.tx(source, c -> Attempts.complete(c, workflow, lease, result));
     }
+
+    public boolean fail(Lease lease, Throwable failure) {
+        var workflow = catalog.require(lease.workflow(), lease.version());
+        return Db.tx(source, c -> Attempts.fail(c, workflow, lease, failure));
+    }
 }
