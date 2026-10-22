@@ -28,4 +28,14 @@ import org.flywaydb.core.Flyway;
 public final class Durque {
     private final DataSource source;
     private final Catalog catalog;
+
+    public static void migrate(DataSource dataSource) {
+        Flyway.configure()
+                .dataSource(dataSource)
+                .schemas("durque")
+                .defaultSchema("durque")
+                .locations("classpath:durque/migration")
+                .load()
+                .migrate();
+    }
 }
