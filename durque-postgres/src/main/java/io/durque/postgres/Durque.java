@@ -49,4 +49,17 @@ public final class Durque {
     public UUID submit(Submission request) {
         return Db.tx(source, c -> Submissions.create(c, catalog, request, null));
     }
+
+    /** Join a caller-owned application transaction. This method never commits or closes it. */
+    public UUID submit(Connection transaction, Submission request) {
+        try {
+            if (transaction.getAutoCommit()) {
+                throw new IllegalArgumentException(
+                        "Submission requires an open application transaction");
+            }
+            return Submissions.create(transaction, catalog, request, null);
+        } catch (SQLException e) {
+            throw Db.failure(e);
+        }
+    }
 }
