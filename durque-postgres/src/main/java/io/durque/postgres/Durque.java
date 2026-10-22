@@ -101,4 +101,16 @@ public final class Durque {
                     return null;
                 });
     }
+
+    /** Commit a progress token and its effect together; duplicate tokens never reapply a write. */
+    public void checkpoint(Lease lease, String progress, SqlEffect effect) {
+        Text.validate(progress, "progress");
+        var workflow = catalog.require(lease.workflow(), lease.version());
+        Db.tx(
+                source,
+                c -> {
+                    Attempts.checkpoint(c, workflow, lease, progress, effect);
+                    return null;
+                });
+    }
 }
