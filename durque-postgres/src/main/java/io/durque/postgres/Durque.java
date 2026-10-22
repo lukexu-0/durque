@@ -141,4 +141,12 @@ public final class Durque {
         var workflow = catalog.require(lease.workflow(), lease.version());
         return Db.tx(source, c -> Attempts.fail(c, workflow, lease, failure));
     }
+
+    /** Reconcile up to limit expired attempts that this worker knows how to execute. */
+    public int reconcile(int limit) {
+        if (limit < 1) {
+            throw new IllegalArgumentException("limit must be positive");
+        }
+        return Db.tx(source, c -> Attempts.reconcile(c, catalog, limit));
+    }
 }
