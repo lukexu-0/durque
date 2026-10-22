@@ -91,4 +91,14 @@ public final class Durque {
                     return null;
                 });
     }
+
+    public void configureBucket(String name, BucketPolicy policy) {
+        Text.identifier(name, "bucket");
+        Db.tx(
+                source,
+                c -> {
+                    Dispatch.bucket(c, name, policy);
+                    return null;
+                });
+    }
 }
