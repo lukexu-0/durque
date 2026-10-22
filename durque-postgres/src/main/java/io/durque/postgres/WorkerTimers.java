@@ -41,4 +41,20 @@ final class WorkerTimers implements AutoCloseable {
                             this::tick, TICK_MILLIS, TICK_MILLIS, TimeUnit.MILLISECONDS);
         }
     }
+
+    void cancel(Runnable callback) {
+        wheel.cancel(callback);
+    }
+
+    private void tick() {
+        List<Runnable> due;
+        synchronized (this) {
+            due = wheel.advance(now());
+            if (wheel.size() == 0) {
+                ticking.cancel(false);
+                ticking = null;
+            }
+        }
+        due.forEach(callbacks::execute);
+    }
 }
