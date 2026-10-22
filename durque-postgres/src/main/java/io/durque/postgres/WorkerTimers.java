@@ -57,4 +57,10 @@ final class WorkerTimers implements AutoCloseable {
         }
         due.forEach(callbacks::execute);
     }
+
+    @Override
+    public void close() {
+        clock.close();
+        callbacks.close();
+    }
 }
