@@ -41,6 +41,10 @@ final class WorkerPool implements Worker {
     private final CompletableFuture<Void> drained;
     private volatile boolean closing;
 
+    static Worker start(Durque engine, WorkerConfig config, WorkerObserver observer) {
+        return new WorkerPool(engine, config, observer);
+    }
+
     private final class Attempt implements Runnable {
         private final Lease lease;
         private final Runnable heartbeat = this::renew;
