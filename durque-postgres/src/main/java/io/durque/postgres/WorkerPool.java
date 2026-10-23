@@ -145,5 +145,14 @@ final class WorkerPool implements Worker {
         private String fail(Exception failure) {
             return !lost && engine.fail(lease, failure) ? "failed" : LOST;
         }
+
+        // Renew from the request time, not the reply, so slow round trips don't consume the margin.
+        // The independent watchdog can still interrupt a handler when the heartbeat itself is
+        // stuck.
+        private void arm(Instant requested) {
+            giveUpAt = WorkerTimers.now().plus(config.lease());
+            timers.schedule(heartbeat, requested.plus(renewalInterval));
+            timers.schedule(watchdog, giveUpAt);
+        }
     }
 }
