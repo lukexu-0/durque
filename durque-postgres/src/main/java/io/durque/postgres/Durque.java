@@ -116,6 +116,11 @@ public final class Durque {
                 });
     }
 
+    public boolean heartbeat(Lease lease, Duration extension) {
+        requireLease(extension);
+        return Db.tx(source, c -> Dispatch.heartbeat(c, lease, extension));
+    }
+
     /** Execute action code without holding a connection, run lock, or database transaction. */
     public StepResult invoke(Lease lease) throws Exception {
         var workflow = catalog.require(lease.workflow(), lease.version());
