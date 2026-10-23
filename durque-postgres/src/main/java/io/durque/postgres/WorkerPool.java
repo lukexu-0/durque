@@ -70,6 +70,16 @@ final class WorkerPool implements Worker {
         return concurrency.limit();
     }
 
+    @Override
+    public void close() {
+        closing = true;
+        changed.release();
+        // An action or observer can initiate shutdown but cannot wait for its own return.
+        if (!insideWorker.isBound()) {
+            drained.join();
+        }
+    }
+
     private final class Attempt implements Runnable {
         private final Lease lease;
         private final Runnable heartbeat = this::renew;
