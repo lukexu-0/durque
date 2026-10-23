@@ -109,5 +109,15 @@ final class WorkerPool implements Worker {
         private Thread invoking;
         private boolean done;
         private volatile boolean lost;
+
+        Attempt(Lease lease, Instant requested) {
+            this.lease = lease;
+            claimed = requested;
+        }
+
+        @Override
+        public void run() {
+            callbackScope.run(this::execute);
+        }
     }
 }
