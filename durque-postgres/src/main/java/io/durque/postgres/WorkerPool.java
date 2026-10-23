@@ -71,6 +71,13 @@ final class WorkerPool implements Worker {
     }
 
     @Override
+    public void healthy(boolean healthy) {
+        concurrency.healthy(healthy);
+        changed.release();
+        reportConcurrency();
+    }
+
+    @Override
     public void close() {
         closing = true;
         changed.release();
@@ -98,6 +105,10 @@ final class WorkerPool implements Worker {
         } finally {
             timers.cancel(wakeup);
         }
+    }
+
+    private synchronized void reportConcurrency() {
+        observe(() -> observer.concurrency(limit(), active()));
     }
 
     private void observe(Runnable callback) {
