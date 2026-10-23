@@ -80,6 +80,26 @@ final class WorkerPool implements Worker {
         }
     }
 
+    private void idle() throws InterruptedException {
+        if (closing || changed.availablePermits() != 0) {
+            return;
+        }
+        // A durable deadline is only a hint. Polling also discovers work submitted by other JVMs.
+        var deadline = engine.nextDeadline();
+        if (deadline.isPresent()) {
+            Duration delay = Duration.between(Instant.now(), deadline.get());
+            if (delay.compareTo(config.pollInterval()) < 0) {
+                timers.schedule(wakeup, WorkerTimers.now().plus(delay));
+            }
+        }
+        try {
+            changed.tryAcquire(
+                    TimeUnit.NANOSECONDS.convert(config.pollInterval()), TimeUnit.NANOSECONDS);
+        } finally {
+            timers.cancel(wakeup);
+        }
+    }
+
     private final class Attempt implements Runnable {
         private final Lease lease;
         private final Runnable heartbeat = this::renew;
