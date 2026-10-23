@@ -149,4 +149,14 @@ public final class Durque {
         }
         return Db.tx(source, c -> Attempts.reconcile(c, catalog, limit));
     }
+
+    public Optional<Instant> nextDeadline() {
+        return Db.tx(source, c -> Dispatch.nextDeadline(c, catalog));
+    }
+
+    private static void requireLease(Duration duration) {
+        if (duration.compareTo(Duration.ofMillis(1)) < 0) {
+            throw new IllegalArgumentException("lease must be at least one millisecond");
+        }
+    }
 }
