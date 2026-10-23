@@ -141,5 +141,9 @@ final class WorkerPool implements Worker {
         public void run() {
             callbackScope.run(this::execute);
         }
+
+        private String fail(Exception failure) {
+            return !lost && engine.fail(lease, failure) ? "failed" : LOST;
+        }
     }
 }
