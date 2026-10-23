@@ -102,6 +102,20 @@ public final class Durque {
                 });
     }
 
+    /**
+     * Low-level worker API. Reap one abandoned attempt before dispatch, including in an idle queue.
+     */
+    public Optional<Lease> claim(String worker, Duration lease) {
+        Text.identifier(worker, "worker id");
+        requireLease(lease);
+        return Db.tx(
+                source,
+                c -> {
+                    Attempts.reconcile(c, catalog, 1);
+                    return Dispatch.claim(c, catalog, worker, lease);
+                });
+    }
+
     /** Execute action code without holding a connection, run lock, or database transaction. */
     public StepResult invoke(Lease lease) throws Exception {
         var workflow = catalog.require(lease.workflow(), lease.version());
