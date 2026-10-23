@@ -100,6 +100,17 @@ final class WorkerPool implements Worker {
         }
     }
 
+    private void observe(Runnable callback) {
+        if (observer == WorkerObserver.NONE) {
+            return;
+        }
+        try {
+            callbackScope.run(callback);
+        } catch (RuntimeException failure) {
+            LOG.warn("Worker {} observer failed", config.id(), failure);
+        }
+    }
+
     private final class Attempt implements Runnable {
         private final Lease lease;
         private final Runnable heartbeat = this::renew;
