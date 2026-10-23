@@ -102,6 +102,14 @@ public final class Durque {
                 });
     }
 
+    public Worker start(WorkerConfig config) {
+        return start(config, WorkerObserver.NONE);
+    }
+
+    public Worker start(WorkerConfig config, WorkerObserver observer) {
+        return WorkerPool.start(this, config, observer);
+    }
+
     /**
      * Low-level worker API. Reap one abandoned attempt before dispatch, including in an idle queue.
      */
