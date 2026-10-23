@@ -1,0 +1,54 @@
+package io.durque.postgres;
+
+import io.durque.DurqueException;
+import io.durque.EffectException;
+import io.durque.LostLeaseException;
+import io.durque.StepResult;
+import io.durque.Worker;
+import io.durque.WorkerConfig;
+import io.durque.WorkerObserver;
+import io.durque.scheduling.AdaptiveConcurrency;
+import java.time.Duration;
+import java.time.Instant;
+import java.util.Objects;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Semaphore;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+/**
+ * A single admission loop owns all claims. Only admitted work gets a lease or an execution thread.
+ */
+final class WorkerPool implements Worker {
+    private static final Logger LOG = LoggerFactory.getLogger(WorkerPool.class);
+    private static final String SUCCEEDED = "succeeded";
+    private static final String LOST = "lost";
+
+    private final Durque engine;
+    private final WorkerConfig config;
+    private final WorkerObserver observer;
+    private final AdaptiveConcurrency concurrency;
+    private final AtomicInteger active = new AtomicInteger();
+    private final Semaphore changed = new Semaphore(0);
+    private final Runnable wakeup = changed::release;
+    private final WorkerTimers timers;
+    private final Duration renewalInterval;
+    private final ScopedValue<Boolean> insideWorker = ScopedValue.newInstance();
+    private final ScopedValue.Carrier callbackScope = ScopedValue.where(insideWorker, true);
+    private final CompletableFuture<Void> drained;
+    private volatile boolean closing;
+
+    private final class Attempt implements Runnable {
+        private final Lease lease;
+        private final Runnable heartbeat = this::renew;
+        private final Runnable watchdog = this::expire;
+        private final Instant claimed;
+        private Instant giveUpAt;
+        private Thread invoking;
+        private boolean done;
+        private volatile boolean lost;
+    }
+}
