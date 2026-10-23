@@ -60,6 +60,16 @@ final class WorkerPool implements Worker {
                         Thread.ofVirtual().name("durque-poll-" + config.id())::start);
     }
 
+    @Override
+    public int active() {
+        return active.get();
+    }
+
+    @Override
+    public int limit() {
+        return concurrency.limit();
+    }
+
     private final class Attempt implements Runnable {
         private final Lease lease;
         private final Runnable heartbeat = this::renew;
