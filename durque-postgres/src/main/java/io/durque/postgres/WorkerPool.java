@@ -45,6 +45,21 @@ final class WorkerPool implements Worker {
         return new WorkerPool(engine, config, observer);
     }
 
+    private WorkerPool(Durque engine, WorkerConfig config, WorkerObserver observer) {
+        this.engine = Objects.requireNonNull(engine);
+        this.config = Objects.requireNonNull(config);
+        this.observer = Objects.requireNonNull(observer);
+        concurrency =
+                new AdaptiveConcurrency(
+                        config.minConcurrency(), config.maxConcurrency(), config.targetLatency());
+        renewalInterval = config.lease().dividedBy(3);
+        timers = new WorkerTimers(config.id());
+        drained =
+                CompletableFuture.runAsync(
+                        this::dispatch,
+                        Thread.ofVirtual().name("durque-poll-" + config.id())::start);
+    }
+
     private final class Attempt implements Runnable {
         private final Lease lease;
         private final Runnable heartbeat = this::renew;
