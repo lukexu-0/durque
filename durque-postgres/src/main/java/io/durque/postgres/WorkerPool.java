@@ -275,5 +275,12 @@ final class WorkerPool implements Worker {
             timers.schedule(heartbeat, requested.plus(renewalInterval));
             timers.schedule(watchdog, giveUpAt);
         }
+
+        private void fence() {
+            lost = true;
+            if (invoking != null) {
+                invoking.interrupt();
+            }
+        }
     }
 }
