@@ -142,6 +142,40 @@ final class WorkerPool implements Worker {
             callbackScope.run(this::execute);
         }
 
+        private void execute() {
+            long start = System.nanoTime();
+            String outcome = LOST;
+            try {
+                outcome = process();
+            } catch (LostLeaseException stale) {
+                // Revoked while loading the action or saving a checkpoint.
+            } catch (DurqueException unavailable) {
+                // A failed acknowledgement is not a failed action. Only the store knows if it
+                // committed.
+                observe(() -> observer.unavailable(unavailable));
+            } finally {
+                synchronized (this) {
+                    done = true;
+                    timers.cancel(watchdog);
+                    timers.cancel(heartbeat);
+                }
+                Duration elapsed = Duration.ofNanos(System.nanoTime() - start);
+                concurrency.record(elapsed, SUCCEEDED.equals(outcome));
+                String result = outcome;
+                observe(() ->
+                        observer.attempt(
+                                lease.workflow(),
+                                lease.step(),
+                                lease.speculative(),
+                                lease.compensating(),
+                                elapsed,
+                                result));
+                active.decrementAndGet();
+                changed.release();
+                reportConcurrency();
+            }
+        }
+
         private String process() {
             StepResult result;
             try {
