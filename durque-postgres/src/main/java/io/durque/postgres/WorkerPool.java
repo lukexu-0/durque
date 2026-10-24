@@ -142,6 +142,27 @@ final class WorkerPool implements Worker {
             callbackScope.run(this::execute);
         }
 
+        private String process() {
+            StepResult result;
+            try {
+                result = invoke();
+            } catch (EffectException rejected) {
+                return fail(rejected);
+            } catch (LostLeaseException | DurqueException storeFailure) {
+                throw storeFailure;
+            } catch (Exception actionFailure) {
+                return fail(actionFailure);
+            }
+            if (lost) {
+                return LOST;
+            }
+            try {
+                return engine.complete(lease, result) ? SUCCEEDED : LOST;
+            } catch (EffectException rejected) {
+                return fail(rejected);
+            }
+        }
+
         private StepResult invoke() throws Exception {
             synchronized (this) {
                 invoking = Thread.currentThread();
