@@ -142,6 +142,28 @@ final class WorkerPool implements Worker {
             callbackScope.run(this::execute);
         }
 
+        private StepResult invoke() throws Exception {
+            synchronized (this) {
+                invoking = Thread.currentThread();
+                arm(claimed);
+            }
+            try {
+                observe(() ->
+                        observer.starting(
+                                lease.workflow(),
+                                lease.step(),
+                                lease.speculative(),
+                                lease.compensating()));
+                return engine.invoke(lease);
+            } finally {
+                synchronized (this) {
+                    // Never interrupt our own completion when a concurrent heartbeat sees it
+                    // commit.
+                    invoking = null;
+                }
+            }
+        }
+
         private String fail(Exception failure) {
             return !lost && engine.fail(lease, failure) ? "failed" : LOST;
         }
