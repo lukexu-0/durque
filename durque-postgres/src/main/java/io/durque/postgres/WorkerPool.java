@@ -87,6 +87,50 @@ final class WorkerPool implements Worker {
         }
     }
 
+    private void dispatch() {
+        var factory = Thread.ofVirtual().name("durque-action-" + config.id() + "-", 0).factory();
+        // Close in reverse order: an admitted action keeps its heartbeats while shutdown drains it.
+        try (timers;
+                var actions = Executors.newThreadPerTaskExecutor(factory)) {
+            reportConcurrency();
+            long retryMillis = 50;
+            while (true) {
+                changed.drainPermits();
+                if (closing) {
+                    return;
+                }
+                if (active() >= limit()) {
+                    changed.acquire();
+                    continue;
+                }
+                try {
+                    Instant requested = WorkerTimers.now();
+                    var lease = engine.claim(config.id(), config.lease());
+                    if (lease.isPresent()) {
+                        active.incrementAndGet();
+                        actions.execute(new Attempt(lease.get(), requested));
+                        reportConcurrency();
+                    } else {
+                        idle();
+                    }
+                    retryMillis = 50;
+                } catch (DurqueException unavailable) {
+                    if (retryMillis == 50) {
+                        LOG.warn(
+                                "Worker {} lost contact with the store; retrying",
+                                config.id(),
+                                unavailable);
+                    }
+                    observe(() -> observer.unavailable(unavailable));
+                    changed.tryAcquire(retryMillis, TimeUnit.MILLISECONDS);
+                    retryMillis = Math.min(retryMillis * 2, 5000);
+                }
+            }
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+        }
+    }
+
     private void idle() throws InterruptedException {
         if (closing || changed.availablePermits() != 0) {
             return;
