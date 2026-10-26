@@ -1,0 +1,21 @@
+package io.durque.spring;
+
+import io.durque.Worker;
+import io.durque.WorkerConfig;
+import io.durque.WorkerObserver;
+import io.durque.postgres.Durque;
+import org.springframework.context.SmartLifecycle;
+
+/** Start after application singletons are ready and drain before their destruction. */
+final class ManagedWorker implements Worker, SmartLifecycle {
+    private final Durque engine;
+    private final WorkerConfig config;
+    private final WorkerObserver observer;
+    private volatile Worker running;
+
+    ManagedWorker(Durque engine, WorkerConfig config, WorkerObserver observer) {
+        this.engine = engine;
+        this.config = config;
+        this.observer = observer;
+    }
+}
