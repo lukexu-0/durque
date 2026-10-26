@@ -26,4 +26,21 @@ public final class DurqueClient {
         return Observation.createNotStarted("durque.submit", observations)
                 .observe(() -> submitInContext(submission));
     }
+
+    private UUID submitInContext(Submission submission) {
+        if (!TransactionSynchronizationManager.isActualTransactionActive()) {
+            return engine.submit(submission);
+        }
+        // Check before getConnection: synchronization alone can bind an unenlisted connection.
+        if (!TransactionSynchronizationManager.hasResource(dataSource)) {
+            throw new IllegalStateException(
+                    "The active transaction does not manage Durque's DataSource");
+        }
+        var connection = DataSourceUtils.getConnection(dataSource);
+        try {
+            return engine.submit(connection, submission);
+        } finally {
+            DataSourceUtils.releaseConnection(connection, dataSource);
+        }
+    }
 }
