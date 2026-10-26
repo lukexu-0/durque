@@ -25,4 +25,15 @@ final class ManagedWorker implements Worker, SmartLifecycle {
             running = engine.start(config, observer);
         }
     }
+
+    @Override
+    public boolean isRunning() {
+        return running != null;
+    }
+
+    @Override
+    public int active() {
+        Worker current = running;
+        return current == null ? 0 : current.active();
+    }
 }
