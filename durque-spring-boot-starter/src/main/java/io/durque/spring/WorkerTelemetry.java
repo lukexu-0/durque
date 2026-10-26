@@ -14,6 +14,12 @@ final class WorkerTelemetry implements WorkerObserver {
     // The paired callbacks execute on the same attempt thread, including on failure.
     private final ThreadLocal<Observation.Scope> scopes = new ThreadLocal<>();
 
+    WorkerTelemetry(MeterRegistry meters, ObservationRegistry observations) {
+        this.meters = meters;
+        this.unavailable = meters == null ? null : meters.counter("durque.unavailable");
+        this.observations = observations;
+    }
+
     @Override
     public void starting(String workflow, String step, boolean speculative, boolean compensation) {
         if (observations != ObservationRegistry.NOOP) {
