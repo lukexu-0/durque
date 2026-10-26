@@ -1,0 +1,23 @@
+package io.durque.spring;
+
+import io.durque.Submission;
+import io.durque.postgres.Durque;
+import io.micrometer.observation.Observation;
+import io.micrometer.observation.ObservationRegistry;
+import java.util.UUID;
+import javax.sql.DataSource;
+import org.springframework.jdbc.datasource.DataSourceUtils;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
+
+/** Submits work atomically with the host application's Spring JDBC transaction. */
+public final class DurqueClient {
+    private final Durque engine;
+    private final DataSource dataSource;
+    private final ObservationRegistry observations;
+
+    public DurqueClient(Durque engine, DataSource dataSource, ObservationRegistry observations) {
+        this.engine = engine;
+        this.dataSource = dataSource;
+        this.observations = observations;
+    }
+}
