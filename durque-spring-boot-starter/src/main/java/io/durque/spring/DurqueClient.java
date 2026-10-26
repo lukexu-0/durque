@@ -20,4 +20,10 @@ public final class DurqueClient {
         this.dataSource = dataSource;
         this.observations = observations;
     }
+
+    /** Uses a standalone transaction only if the caller has no active transaction. */
+    public UUID submit(Submission submission) {
+        return Observation.createNotStarted("durque.submit", observations)
+                .observe(() -> submitInContext(submission));
+    }
 }
