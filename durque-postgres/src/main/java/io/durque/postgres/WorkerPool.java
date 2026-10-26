@@ -283,6 +283,37 @@ final class WorkerPool implements Worker {
             }
         }
 
+        private void renew() {
+            synchronized (this) {
+                if (done || lost) {
+                    return;
+                }
+            }
+            Instant requested = WorkerTimers.now();
+            try {
+                boolean valid = engine.heartbeat(lease, config.lease());
+                synchronized (this) {
+                    if (done || lost) {
+                        return;
+                    }
+                    if (valid) {
+                        arm(requested);
+                    } else {
+                        fence();
+                    }
+                }
+            } catch (DurqueException unavailable) {
+                synchronized (this) {
+                    if (done || lost) {
+                        return;
+                    }
+                    timers.schedule(
+                            heartbeat, WorkerTimers.now().plus(renewalInterval.dividedBy(2)));
+                }
+                observe(() -> observer.unavailable(unavailable));
+            }
+        }
+
         private void fence() {
             lost = true;
             if (invoking != null) {
