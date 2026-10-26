@@ -18,4 +18,11 @@ final class ManagedWorker implements Worker, SmartLifecycle {
         this.config = config;
         this.observer = observer;
     }
+
+    @Override
+    public synchronized void start() {
+        if (running == null) {
+            running = engine.start(config, observer);
+        }
+    }
 }
