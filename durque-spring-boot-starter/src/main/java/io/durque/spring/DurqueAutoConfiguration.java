@@ -29,4 +29,14 @@ public final class DurqueAutoConfiguration {
     Durque durque(DataSource dataSource, List<Workflow> workflows) {
         return new Durque(dataSource, workflows);
     }
+
+    @Bean
+    @ConditionalOnMissingBean
+    DurqueClient durqueClient(
+            Durque engine,
+            DataSource dataSource,
+            ObjectProvider<ObservationRegistry> observations) {
+        return new DurqueClient(
+                engine, dataSource, observations.getIfAvailable(() -> ObservationRegistry.NOOP));
+    }
 }
