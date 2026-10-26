@@ -32,6 +32,19 @@ final class ManagedWorker implements Worker, SmartLifecycle {
     }
 
     @Override
+    public synchronized void stop() {
+        if (running != null) {
+            running.close();
+            running = null;
+        }
+    }
+
+    @Override
+    public void close() {
+        stop();
+    }
+
+    @Override
     public int active() {
         Worker current = running;
         return current == null ? 0 : current.active();
