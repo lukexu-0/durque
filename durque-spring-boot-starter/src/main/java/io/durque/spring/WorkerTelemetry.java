@@ -63,4 +63,11 @@ final class WorkerTelemetry implements WorkerObserver {
                     .record(elapsed);
         }
     }
+
+    @Override
+    public void unavailable(Throwable failure) {
+        if (unavailable != null) {
+            unavailable.increment();
+        }
+    }
 }
