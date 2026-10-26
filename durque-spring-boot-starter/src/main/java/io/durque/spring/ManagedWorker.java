@@ -36,4 +36,19 @@ final class ManagedWorker implements Worker, SmartLifecycle {
         Worker current = running;
         return current == null ? 0 : current.active();
     }
+
+    @Override
+    public int limit() {
+        Worker current = running;
+        return current == null ? 0 : current.limit();
+    }
+
+    @Override
+    public void healthy(boolean healthy) {
+        Worker current = running;
+        if (current == null) {
+            throw new IllegalStateException("The Durque worker is not running");
+        }
+        current.healthy(healthy);
+    }
 }
