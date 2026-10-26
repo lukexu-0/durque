@@ -26,4 +26,41 @@ final class WorkerTelemetry implements WorkerObserver {
             scopes.set(observation.start().openScope());
         }
     }
+
+    @Override
+    public void attempt(
+            String workflow,
+            String step,
+            boolean speculative,
+            boolean compensation,
+            Duration elapsed,
+            String outcome) {
+        if (observations != ObservationRegistry.NOOP) {
+            var scope = scopes.get();
+            scopes.remove();
+            if (scope != null) {
+                var observation = scope.getCurrentObservation();
+                try (scope) {
+                    observation.lowCardinalityKeyValue("outcome", outcome);
+                } finally {
+                    observation.stop();
+                }
+            }
+        }
+        if (meters != null) {
+            meters.timer(
+                            "durque.attempts",
+                            "workflow",
+                            workflow,
+                            "step",
+                            step,
+                            "outcome",
+                            outcome,
+                            "speculative",
+                            Boolean.toString(speculative),
+                            "compensation",
+                            Boolean.toString(compensation))
+                    .record(elapsed);
+        }
+    }
 }
