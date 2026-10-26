@@ -276,6 +276,13 @@ final class WorkerPool implements Worker {
             timers.schedule(watchdog, giveUpAt);
         }
 
+        private synchronized void expire() {
+            // The clock may already have dequeued an old deadline when a renewal replaces it.
+            if (!done && !lost && !WorkerTimers.now().isBefore(giveUpAt)) {
+                fence();
+            }
+        }
+
         private void fence() {
             lost = true;
             if (invoking != null) {
