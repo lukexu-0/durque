@@ -47,4 +47,10 @@ final class DurqueController {
     void tenant(@PathVariable String name, @RequestBody TenantPolicy policy) {
         engine.configureTenant(name, policy);
     }
+
+    @PutMapping("/buckets/{name}")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    void bucket(@PathVariable String name, @RequestBody BucketPolicy policy) {
+        engine.configureBucket(name, policy);
+    }
 }
