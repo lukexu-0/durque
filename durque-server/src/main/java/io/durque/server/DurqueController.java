@@ -42,6 +42,11 @@ final class DurqueController {
         return engine.history(id);
     }
 
+    @GetMapping("/runs/{id}/revisions/{revision}")
+    RunView at(@PathVariable UUID id, @PathVariable long revision) {
+        return engine.at(id, positiveRevision(revision));
+    }
+
     @PutMapping("/tenants/{name}")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     void tenant(@PathVariable String name, @RequestBody TenantPolicy policy) {
@@ -60,4 +65,6 @@ final class DurqueController {
         }
         return revision;
     }
+
+    record AcceptedRun(UUID id) {}
 }
