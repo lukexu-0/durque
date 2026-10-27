@@ -66,5 +66,11 @@ final class DurqueController {
         return revision;
     }
 
+    private static ResponseEntity<AcceptedRun> accepted(UUID id) {
+        return ResponseEntity.accepted()
+                .location(URI.create("/api/v1/runs/" + id))
+                .body(new AcceptedRun(id));
+    }
+
     record AcceptedRun(UUID id) {}
 }
