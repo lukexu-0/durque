@@ -42,4 +42,9 @@ final class ApiProblems extends ResponseEntityExceptionHandler {
     ProblemDetail invalid(IllegalArgumentException failure) {
         return ProblemDetail.forStatusAndDetail(HttpStatus.BAD_REQUEST, failure.getMessage());
     }
+
+    @ExceptionHandler(NoSuchElementException.class)
+    ProblemDetail missing(NoSuchElementException failure) {
+        return ProblemDetail.forStatusAndDetail(HttpStatus.NOT_FOUND, failure.getMessage());
+    }
 }
