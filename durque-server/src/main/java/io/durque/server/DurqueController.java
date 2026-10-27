@@ -41,4 +41,10 @@ final class DurqueController {
     List<HistoryEntry> history(@PathVariable UUID id) {
         return engine.history(id);
     }
+
+    @PutMapping("/tenants/{name}")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    void tenant(@PathVariable String name, @RequestBody TenantPolicy policy) {
+        engine.configureTenant(name, policy);
+    }
 }
