@@ -52,4 +52,12 @@ final class ApiProblems extends ResponseEntityExceptionHandler {
     ProblemDetail conflict(IdempotencyConflictException failure) {
         return ProblemDetail.forStatusAndDetail(HttpStatus.CONFLICT, failure.getMessage());
     }
+
+    @ExceptionHandler(DurqueException.class)
+    ProblemDetail unavailable(DurqueException failure) {
+        logger.error("Workflow store operation failed", failure);
+        return ProblemDetail.forStatusAndDetail(
+                HttpStatus.SERVICE_UNAVAILABLE,
+                "The workflow store could not confirm this operation. Retry with the same request key.");
+    }
 }
