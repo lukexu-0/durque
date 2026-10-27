@@ -18,4 +18,11 @@ final class OrderWorkflow {
         String channel = context.input().equals("pickup") ? "pickup" : "ship";
         return StepResult.routed(channel, channel);
     }
+
+    private static StepResult approve(StepContext context) {
+        if (context.input().equals("decline")) {
+            throw new IllegalStateException("Order declined");
+        }
+        return StepResult.complete("APPROVED");
+    }
 }
