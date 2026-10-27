@@ -31,4 +31,14 @@ final class DurqueController {
     DurqueController(Durque engine) {
         this.engine = engine;
     }
+
+    @GetMapping("/runs/{id}")
+    RunView find(@PathVariable UUID id) {
+        return engine.find(id).orElseThrow(() -> new NoSuchElementException("Run not found"));
+    }
+
+    @GetMapping("/runs/{id}/history")
+    List<HistoryEntry> history(@PathVariable UUID id) {
+        return engine.history(id);
+    }
 }
