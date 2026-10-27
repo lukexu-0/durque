@@ -53,4 +53,11 @@ final class DurqueController {
     void bucket(@PathVariable String name, @RequestBody BucketPolicy policy) {
         engine.configureBucket(name, policy);
     }
+
+    private static long positiveRevision(long revision) {
+        if (revision < 1) {
+            throw new IllegalArgumentException("revision must be positive");
+        }
+        return revision;
+    }
 }
