@@ -32,6 +32,11 @@ final class DurqueController {
         this.engine = engine;
     }
 
+    @PostMapping("/runs")
+    ResponseEntity<AcceptedRun> submit(@RequestBody Submission submission) {
+        return accepted(engine.submit(submission));
+    }
+
     @GetMapping("/runs/{id}")
     RunView find(@PathVariable UUID id) {
         return engine.find(id).orElseThrow(() -> new NoSuchElementException("Run not found"));
@@ -73,4 +78,6 @@ final class DurqueController {
     }
 
     record AcceptedRun(UUID id) {}
+
+    record ForkRequest(long revision, String key) {}
 }
