@@ -17,6 +17,26 @@ import tools.jackson.databind.exc.ValueInstantiationException;
 
 @RestControllerAdvice
 final class ApiProblems extends ResponseEntityExceptionHandler {
+    @Override
+    protected ResponseEntity<Object> handleHttpMessageNotReadable(
+            HttpMessageNotReadableException failure,
+            HttpHeaders headers,
+            HttpStatusCode status,
+            WebRequest request) {
+        // Record constructors enforce the same constraints as the SDK. Never expose parser
+        // internals.
+        String detail =
+                failure.getCause() instanceof ValueInstantiationException creation
+                                && creation.getCause() instanceof IllegalArgumentException invalid
+                        ? invalid.getMessage()
+                        : "Expected a JSON object with all required fields and valid types.";
+        return handleExceptionInternal(
+                failure,
+                ProblemDetail.forStatusAndDetail(status, detail),
+                headers,
+                status,
+                request);
+    }
 
     @ExceptionHandler(IllegalArgumentException.class)
     ProblemDetail invalid(IllegalArgumentException failure) {
