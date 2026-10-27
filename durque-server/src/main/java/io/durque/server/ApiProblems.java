@@ -47,4 +47,9 @@ final class ApiProblems extends ResponseEntityExceptionHandler {
     ProblemDetail missing(NoSuchElementException failure) {
         return ProblemDetail.forStatusAndDetail(HttpStatus.NOT_FOUND, failure.getMessage());
     }
+
+    @ExceptionHandler(IdempotencyConflictException.class)
+    ProblemDetail conflict(IdempotencyConflictException failure) {
+        return ProblemDetail.forStatusAndDetail(HttpStatus.CONFLICT, failure.getMessage());
+    }
 }
