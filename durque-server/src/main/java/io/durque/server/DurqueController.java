@@ -52,6 +52,11 @@ final class DurqueController {
         return engine.at(id, positiveRevision(revision));
     }
 
+    @PostMapping("/runs/{id}/forks")
+    ResponseEntity<AcceptedRun> fork(@PathVariable UUID id, @RequestBody ForkRequest request) {
+        return accepted(engine.fork(id, positiveRevision(request.revision()), request.key()));
+    }
+
     @PutMapping("/tenants/{name}")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     void tenant(@PathVariable String name, @RequestBody TenantPolicy policy) {
