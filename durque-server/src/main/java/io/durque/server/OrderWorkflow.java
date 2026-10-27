@@ -25,4 +25,32 @@ final class OrderWorkflow {
         }
         return StepResult.complete("APPROVED");
     }
+
+    private static StepResult reservation(StepContext context, String state) {
+        // A fork can inherit a successful reserve step, but never its parent's business row.
+        // Confirmation can create the fork's own row; release must undo an actual reservation.
+        return StepResult.complete(state)
+                .withEffect(connection -> {
+                    try (var statement =
+                            connection.prepareStatement(
+                                    """
+                                    MERGE INTO order_demo.reservations AS r
+                                    USING (VALUES (?, ?, ?, ?)) AS requested(run_id, tenant, order_id, state)
+                                    ON r.run_id = requested.run_id
+                                    WHEN MATCHED AND r.state = 'RESERVED' AND requested.state <> 'RESERVED' THEN
+                                        UPDATE SET state = requested.state, updated_at = clock_timestamp()
+                                    WHEN NOT MATCHED AND requested.state <> 'RELEASED' THEN
+                                        INSERT (run_id, tenant, order_id, state)
+                                        VALUES (requested.run_id, requested.tenant, requested.order_id, requested.state)
+                                    """)) {
+                        statement.setObject(1, context.runId());
+                        statement.setString(2, context.tenant());
+                        statement.setString(3, context.input());
+                        statement.setString(4, state);
+                        if (statement.executeUpdate() != 1) {
+                            throw new SQLException("Invalid reservation transition to " + state);
+                        }
+                    }
+                });
+    }
 }
