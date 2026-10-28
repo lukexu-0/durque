@@ -1,0 +1,36 @@
+package io.durque.it;
+
+import static java.util.concurrent.TimeUnit.SECONDS;
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.assertj.core.api.Assertions.catchThrowable;
+import static org.awaitility.Awaitility.await;
+
+import io.durque.DurqueException;
+import io.durque.EffectException;
+import io.durque.IdempotencyConflictException;
+import io.durque.LostLeaseException;
+import io.durque.RunStatus;
+import io.durque.Step;
+import io.durque.StepResult;
+import io.durque.StepStatus;
+import io.durque.Submission;
+import io.durque.Workflow;
+import io.durque.postgres.Durque;
+import io.durque.postgres.Lease;
+import java.sql.Connection;
+import java.sql.SQLException;
+import java.time.Duration;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Optional;
+import java.util.UUID;
+import java.util.concurrent.Callable;
+import java.util.concurrent.CyclicBarrier;
+import java.util.concurrent.Executors;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.Test;
+
+class AtomicityIT extends PostgresIT {
+    private static final Duration LEASE = Duration.ofSeconds(30);
+}
