@@ -18,4 +18,15 @@ class SubmissionJsonTest {
         DurqueServer.strictRequests().customize(builder);
         MAPPER = builder.build();
     }
+
+    @Test
+    void explicitLatestVersionAcceptsOpaqueText() {
+        var request =
+                MAPPER.readValue(
+                        """
+                        {"tenant":"shop","workflow":"order","version":0,"key":"42","input":" 001 "}
+                        """,
+                        Submission.class);
+        assertThat(request).isEqualTo(new Submission("shop", "order", 0, "42", " 001 "));
+    }
 }
