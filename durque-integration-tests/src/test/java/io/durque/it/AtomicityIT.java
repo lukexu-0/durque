@@ -43,4 +43,10 @@ class AtomicityIT extends PostgresIT {
                     "create table public.credits (account uuid not null, amount bigint not null check (amount > 0))");
         }
     }
+
+    private static Workflow recordWorkflow(String name, int version) {
+        return Workflow.builder(name, version)
+                .step(Step.named("record", context -> StepResult.complete(context.input())))
+                .build();
+    }
 }
