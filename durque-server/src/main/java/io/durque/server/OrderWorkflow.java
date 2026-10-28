@@ -13,6 +13,39 @@ import org.springframework.context.annotation.Configuration;
 
 @Configuration(proxyBeanMethods = false)
 final class OrderWorkflow {
+    @Bean
+    Workflow order(DataSource dataSource) {
+        Flyway.configure()
+                .dataSource(dataSource)
+                .schemas("order_demo")
+                .locations("classpath:order-demo")
+                .load()
+                .migrate();
+
+        return Workflow.builder("order", 1)
+                .revision("reservations-v1")
+                .step(
+                        Step.named("reserve", ctx -> reservation(ctx, "RESERVED"))
+                                .compensate(ctx -> reservation(ctx, "RELEASED")))
+                .step(Step.named("route", OrderWorkflow::route))
+                .step(
+                        Step.named("approve", OrderWorkflow::approve)
+                                .after("reserve", "route")
+                                .retry(1, Duration.ZERO))
+                .step(
+                        Step.named("ship", ctx -> StepResult.complete("SHIPPED"))
+                                .after("approve")
+                                .when("route", "ship"))
+                .step(
+                        Step.named("pickup", ctx -> StepResult.complete("READY_FOR_PICKUP"))
+                                .after("approve")
+                                .when("route", "pickup"))
+                .step(
+                        Step.named("confirm", OrderWorkflow::confirm)
+                                .after("ship", "pickup")
+                                .delay(Duration.ofMillis(150)))
+                .build();
+    }
 
     private static StepResult route(StepContext context) {
         String channel = context.input().equals("pickup") ? "pickup" : "ship";
