@@ -33,4 +33,14 @@ import org.junit.jupiter.api.Test;
 
 class AtomicityIT extends PostgresIT {
     private static final Duration LEASE = Duration.ofSeconds(30);
+
+    @BeforeAll
+    void createLedger() throws SQLException {
+        // Deliberately no uniqueness constraint: the ledger must expose duplicate effects.
+        try (var connection = dataSource.getConnection();
+                var sql = connection.createStatement()) {
+            sql.execute(
+                    "create table public.credits (account uuid not null, amount bigint not null check (amount > 0))");
+        }
+    }
 }
