@@ -59,6 +59,11 @@ final class OrderWorkflow {
         return StepResult.complete("APPROVED");
     }
 
+    private static StepResult confirm(StepContext context) {
+        var outputs = context.outputs();
+        return reservation(context, outputs.getOrDefault("pickup", outputs.get("ship")));
+    }
+
     private static StepResult reservation(StepContext context, String state) {
         // A fork can inherit a successful reserve step, but never its parent's business row.
         // Confirmation can create the fork's own row; release must undo an actual reservation.
