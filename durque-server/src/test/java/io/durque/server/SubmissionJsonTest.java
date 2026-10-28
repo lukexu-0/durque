@@ -41,4 +41,16 @@ class SubmissionJsonTest {
         assertThatThrownBy(() -> MAPPER.readValue(body, Submission.class))
                 .isInstanceOf(JacksonException.class);
     }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"42", "false", "\"42\",\"key\":\"43\""})
+    void ambiguousKeysCannotBecomeValidIdempotencyKeys(String key) {
+        String body =
+                """
+                {"tenant":"shop","workflow":"order","version":1,"key":%s,"input":"pickup"}
+                """
+                        .formatted(key);
+        assertThatThrownBy(() -> MAPPER.readValue(body, Submission.class))
+                .isInstanceOf(JacksonException.class);
+    }
 }
