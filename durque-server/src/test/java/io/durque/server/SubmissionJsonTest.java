@@ -29,4 +29,16 @@ class SubmissionJsonTest {
                         Submission.class);
         assertThat(request).isEqualTo(new Submission("shop", "order", 0, "42", " 001 "));
     }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"", "\"version\":0.5,", "\"version\":\"0\",", "\"version\":null,"})
+    void malformedVersionsCannotSilentlyChooseLatest(String version) {
+        String body =
+                """
+                {"tenant":"shop","workflow":"order",%s"key":"42","input":"pickup"}
+                """
+                        .formatted(version);
+        assertThatThrownBy(() -> MAPPER.readValue(body, Submission.class))
+                .isInstanceOf(JacksonException.class);
+    }
 }
