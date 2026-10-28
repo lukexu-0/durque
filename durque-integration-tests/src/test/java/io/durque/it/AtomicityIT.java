@@ -49,4 +49,14 @@ class AtomicityIT extends PostgresIT {
                 .step(Step.named("record", context -> StepResult.complete(context.input())))
                 .build();
     }
+
+    private static Lease claimHedge(Durque engine) {
+        var lease =
+                await().pollInterval(Duration.ofMillis(10))
+                        .atMost(5, SECONDS)
+                        .until(() -> engine.claim("hedge", LEASE), Optional::isPresent)
+                        .orElseThrow();
+        assertThat(lease.speculative()).isTrue();
+        return lease;
+    }
 }
