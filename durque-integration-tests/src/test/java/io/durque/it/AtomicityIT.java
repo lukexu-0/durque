@@ -67,4 +67,18 @@ class AtomicityIT extends PostgresIT {
             return Optional.empty();
         }
     }
+
+    private static <T> List<T> race(Callable<T> left, Callable<T> right) throws Exception {
+        var start = new CyclicBarrier(2);
+        try (var threads = Executors.newVirtualThreadPerTaskExecutor()) {
+            var first =
+                    threads.submit(() -> {
+                        start.await(5, SECONDS);
+                        return left.call();
+                    });
+            start.await(5, SECONDS);
+            var second = right.call();
+            return List.of(first.get(15, SECONDS), second);
+        }
+    }
 }
