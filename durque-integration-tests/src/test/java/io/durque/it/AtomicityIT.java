@@ -45,6 +45,28 @@ class AtomicityIT extends PostgresIT {
     }
 
     @Test
+    void redeliveredCheckpointsCannotDoubleWriteOrRewindProgressOnRetry() throws Exception {
+        var workflow =
+                Workflow.builder("pageReader", 1)
+                        .step(
+                                Step.named("read", ctx -> StepResult.complete(ctx.checkpoint()))
+                                        .retry(2, Duration.ZERO))
+                        .build();
+        var engine = new Durque(dataSource, List.of(workflow));
+        var id = engine.submit(new Submission("billing", "pageReader", 1, "batch", ""));
+        var lease = engine.claim("one", LEASE).orElseThrow();
+        engine.checkpoint(lease, "first", c -> credit(c, id, 10));
+        engine.checkpoint(lease, "second", c -> credit(c, id, 20));
+        engine.fail(lease, new IllegalStateException("lost acknowledgement"));
+        var retry = engine.claim("two", LEASE).orElseThrow();
+        engine.checkpoint(retry, "first", c -> credit(c, id, 10));
+        engine.checkpoint(retry, "second", c -> credit(c, id, 20));
+        assertThat(engine.complete(retry, engine.invoke(retry))).isTrue();
+        assertThat(engine.find(id).orElseThrow().steps().get("read").output()).isEqualTo("second");
+        assertThat(credits(id)).containsExactly(10L, 20L);
+    }
+
+    @Test
     void concurrentSubmissionsShareOneRunAndLatestRetriesKeepTheirOriginalVersion()
             throws Exception {
         var v1 = recordWorkflow("invoice", 1);
