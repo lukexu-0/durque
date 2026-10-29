@@ -59,4 +59,12 @@ class AtomicityIT extends PostgresIT {
         assertThat(lease.speculative()).isTrue();
         return lease;
     }
+
+    private static Optional<UUID> submitUnlessConflict(Durque engine, Submission request) {
+        try {
+            return Optional.of(engine.submit(request));
+        } catch (IdempotencyConflictException conflict) {
+            return Optional.empty();
+        }
+    }
 }
