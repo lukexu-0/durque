@@ -168,4 +168,20 @@ class AtomicityIT extends PostgresIT {
             insert.executeUpdate();
         }
     }
+
+    private List<Long> credits(UUID account) throws SQLException {
+        try (var connection = dataSource.getConnection();
+                var query =
+                        connection.prepareStatement(
+                                "select amount from public.credits where account = ? order by amount")) {
+            query.setObject(1, account);
+            try (var rows = query.executeQuery()) {
+                var amounts = new ArrayList<Long>();
+                while (rows.next()) {
+                    amounts.add(rows.getLong(1));
+                }
+                return amounts;
+            }
+        }
+    }
 }
