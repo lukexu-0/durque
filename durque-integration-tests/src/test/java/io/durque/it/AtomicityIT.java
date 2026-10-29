@@ -44,6 +44,44 @@ class AtomicityIT extends PostgresIT {
         }
     }
 
+    @Test
+    void concurrentSubmissionsShareOneRunAndLatestRetriesKeepTheirOriginalVersion()
+            throws Exception {
+        var v1 = recordWorkflow("invoice", 1);
+        var first = new Durque(dataSource, List.of(v1));
+        var second = new Durque(dataSource, List.of(v1));
+        var request = new Submission("sales", "invoice", 0, "order-1", "USD 10");
+
+        var ids = race(() -> first.submit(request), () -> second.submit(request));
+        var id = ids.getFirst();
+        assertThat(ids.getLast()).isEqualTo(id);
+        var work = first.claim("billing", LEASE).orElseThrow();
+        assertThat(work.runId()).isEqualTo(id);
+        assertThat(work.version()).isEqualTo(1);
+        assertThat(first.complete(work, first.invoke(work))).isTrue();
+        assertThat(second.claim("duplicate", LEASE)).isEmpty();
+
+        var upgraded =
+                new Durque(
+                        dataSource,
+                        List.of(v1, recordWorkflow("invoice", 2), recordWorkflow("refund", 1)));
+        assertThat(upgraded.submit(request)).isEqualTo(id);
+        assertThatThrownBy(() ->
+                        upgraded.submit(new Submission("sales", "invoice", 0, "order-1", "USD 11")))
+                .isInstanceOf(IdempotencyConflictException.class);
+        assertThatThrownBy(() ->
+                        upgraded.submit(new Submission("sales", "invoice", 2, "order-1", "USD 10")))
+                .isInstanceOf(IdempotencyConflictException.class);
+        assertThatThrownBy(() ->
+                        upgraded.submit(new Submission("sales", "refund", 1, "order-1", "USD 10")))
+                .isInstanceOf(IdempotencyConflictException.class);
+        assertThat(upgraded.find(id).orElseThrow().status()).isEqualTo(RunStatus.SUCCEEDED);
+
+        var other = upgraded.submit(new Submission("wholesale", "invoice", 0, "order-1", "USD 10"));
+        assertThat(other).isNotEqualTo(id);
+        assertThat(upgraded.find(other).orElseThrow().version()).isEqualTo(2);
+    }
+
     private static Workflow recordWorkflow(String name, int version) {
         return Workflow.builder(name, version)
                 .step(Step.named("record", context -> StepResult.complete(context.input())))
