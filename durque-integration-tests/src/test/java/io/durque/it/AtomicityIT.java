@@ -217,6 +217,50 @@ class AtomicityIT extends PostgresIT {
         assertThat(credits(id)).containsExactly(10L, 20L);
     }
 
+    @Test
+    void rejectedSqlRollsBackTheEntireCompletionAndLeavesTheLeaseForFailureHandling()
+            throws Exception {
+        var workflow =
+                Workflow.builder("deposit", 1)
+                        .step(
+                                Step.named(
+                                                "pay",
+                                                context ->
+                                                        StepResult.complete("paid")
+                                                                .withEffect(sql -> {
+                                                                    credit(
+                                                                            sql,
+                                                                            context.runId(),
+                                                                            50);
+                                                                    if (context.attempt() == 1) {
+                                                                        credit(
+                                                                                sql,
+                                                                                context.runId(),
+                                                                                -1);
+                                                                    }
+                                                                }))
+                                        .retry(2, Duration.ZERO))
+                        .build();
+        var engine = new Durque(dataSource, List.of(workflow));
+        var id = engine.submit(new Submission("payments", "deposit", 1, "cash-1", "50"));
+        var first = engine.claim("cashier", LEASE).orElseThrow();
+        var result = engine.invoke(first);
+        var before = engine.find(id).orElseThrow();
+        var failure = catchThrowable(() -> engine.complete(first, result));
+        assertThat(failure)
+                .isInstanceOf(EffectException.class)
+                .hasRootCauseInstanceOf(SQLException.class);
+        assertThat(engine.find(id)).contains(before);
+        assertThat(credits(id)).isEmpty();
+        assertThat(engine.fail(first, failure)).isTrue();
+
+        var retry = engine.claim("cashier", LEASE).orElseThrow();
+        assertThat(retry.attempt()).isEqualTo(2);
+        assertThat(engine.complete(retry, engine.invoke(retry))).isTrue();
+        assertThat(credits(id)).containsExactly(50L);
+        assertThat(engine.find(id).orElseThrow().status()).isEqualTo(RunStatus.SUCCEEDED);
+    }
+
     private static Workflow recordWorkflow(String name, int version) {
         return Workflow.builder(name, version)
                 .step(Step.named("record", context -> StepResult.complete(context.input())))
