@@ -154,6 +154,69 @@ class AtomicityIT extends PostgresIT {
         }
     }
 
+    @Test
+    void retrySeesOnlyTheCheckpointWhoseBusinessWritesCommitted() throws Exception {
+        var workflow =
+                Workflow.builder("importPages", 1)
+                        .step(
+                                Step.named(
+                                                "import",
+                                                context -> {
+                                                    if (context.attempt() == 1) {
+                                                        context.save(
+                                                                "page-1",
+                                                                sql ->
+                                                                        credit(
+                                                                                sql,
+                                                                                context.runId(),
+                                                                                10));
+                                                        context.save(
+                                                                "page-2",
+                                                                sql -> {
+                                                                    credit(
+                                                                            sql,
+                                                                            context.runId(),
+                                                                            20);
+                                                                    credit(
+                                                                            sql,
+                                                                            context.runId(),
+                                                                            -1);
+                                                                });
+                                                    }
+                                                    return StepResult.complete(
+                                                                    "resumed after "
+                                                                            + context.checkpoint())
+                                                            .withEffect(sql ->
+                                                                    credit(
+                                                                            sql,
+                                                                            context.runId(),
+                                                                            20));
+                                                })
+                                        .retry(2, Duration.ZERO))
+                        .build();
+        var engine = new Durque(dataSource, List.of(workflow));
+        var id =
+                engine.submit(
+                        new Submission("imports", "importPages", 1, "file-1", "accounts.csv"));
+        var first = engine.claim("reader", LEASE).orElseThrow();
+        var failure = catchThrowable(() -> engine.invoke(first));
+        assertThat(failure)
+                .isInstanceOf(DurqueException.class)
+                .hasRootCauseInstanceOf(SQLException.class);
+        assertThat(credits(id)).containsExactly(10L);
+        assertThat(engine.find(id).orElseThrow().steps().get("import").checkpoint())
+                .isEqualTo("page-1");
+        assertThat(engine.fail(first, failure)).isTrue();
+
+        var retry = engine.claim("replacement", LEASE).orElseThrow();
+        assertThat(retry.attempt()).isEqualTo(2);
+        assertThat(engine.complete(retry, engine.invoke(retry))).isTrue();
+        var finished = engine.find(id).orElseThrow();
+        assertThat(finished.status()).isEqualTo(RunStatus.SUCCEEDED);
+        assertThat(finished.steps().get("import").output()).isEqualTo("resumed after page-1");
+        assertThat(credits(id)).containsExactly(10L, 20L);
+    }
+
     private static Workflow recordWorkflow(String name, int version) {
         return Workflow.builder(name, version)
                 .step(Step.named("record", context -> StepResult.complete(context.input())))
