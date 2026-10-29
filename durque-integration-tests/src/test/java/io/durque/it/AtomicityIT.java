@@ -261,6 +261,46 @@ class AtomicityIT extends PostgresIT {
         assertThat(engine.find(id).orElseThrow().status()).isEqualTo(RunStatus.SUCCEEDED);
     }
 
+    @Test
+    void expiredFenceCannotActOnAReplacementLeaseEvenWhenWorkerNameIsReused() throws Exception {
+        var workflow =
+                Workflow.builder("renewal", 1)
+                        .step(
+                                Step.named(
+                                                "renew",
+                                                context ->
+                                                        StepResult.complete("current")
+                                                                .withEffect(sql ->
+                                                                        credit(
+                                                                                sql,
+                                                                                context.runId(),
+                                                                                30)))
+                                        .retry(2, Duration.ZERO))
+                        .build();
+        var engine = new Durque(dataSource, List.of(workflow));
+        var id = engine.submit(new Submission("renewals", "renewal", 1, "contract", "annual"));
+        var expired = engine.claim("same-worker", Duration.ofMillis(120)).orElseThrow();
+        await().pollInterval(Duration.ofMillis(10))
+                .atMost(5, SECONDS)
+                .until(() -> engine.reconcile(1) == 1);
+        var current = engine.claim("same-worker", LEASE).orElseThrow();
+        assertThat(current.fence()).isNotEqualTo(expired.fence());
+        assertThat(current.attempt()).isEqualTo(2);
+        var before = engine.find(id).orElseThrow();
+        assertThat(engine.heartbeat(expired, LEASE)).isFalse();
+        assertThatThrownBy(() -> engine.checkpoint(expired, "obsolete", sql -> credit(sql, id, 1)))
+                .isInstanceOf(LostLeaseException.class);
+        assertThat(
+                        engine.complete(
+                                expired,
+                                StepResult.complete("stale").withEffect(sql -> credit(sql, id, 2))))
+                .isFalse();
+        assertThat(engine.fail(expired, new IllegalStateException("late failure"))).isFalse();
+        assertThat(engine.find(id)).contains(before);
+        assertThat(engine.complete(current, engine.invoke(current))).isTrue();
+        assertThat(credits(id)).containsExactly(30L);
+    }
+
     private static Workflow recordWorkflow(String name, int version) {
         return Workflow.builder(name, version)
                 .step(Step.named("record", context -> StepResult.complete(context.input())))
