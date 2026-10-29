@@ -109,6 +109,23 @@ class AtomicityIT extends PostgresIT {
                 .build();
     }
 
+    private static Workflow speculativeWorkflow(String name) {
+        return Workflow.builder(name, 1)
+                .step(
+                        Step.named(
+                                        "post",
+                                        context ->
+                                                StepResult.complete("fence-" + context.fence())
+                                                        .withEffect(sql ->
+                                                                credit(
+                                                                        sql,
+                                                                        context.runId(),
+                                                                        context.fence())))
+                                .speculateAfter(Duration.ofMillis(5))
+                                .retry(1, Duration.ZERO))
+                .build();
+    }
+
     private static Lease claimHedge(Durque engine) {
         var lease =
                 await().pollInterval(Duration.ofMillis(10))
