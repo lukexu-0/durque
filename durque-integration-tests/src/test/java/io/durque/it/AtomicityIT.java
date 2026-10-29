@@ -140,4 +140,15 @@ class AtomicityIT extends PostgresIT {
             return List.of(first.get(15, SECONDS), second);
         }
     }
+
+    private static void credit(Connection connection, UUID account, long amount)
+            throws SQLException {
+        try (var insert =
+                connection.prepareStatement(
+                        "insert into public.credits (account, amount) values (?, ?)")) {
+            insert.setObject(1, account);
+            insert.setLong(2, amount);
+            insert.executeUpdate();
+        }
+    }
 }
