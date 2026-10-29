@@ -82,6 +82,27 @@ class AtomicityIT extends PostgresIT {
         assertThat(upgraded.find(other).orElseThrow().version()).isEqualTo(2);
     }
 
+    @Test
+    void conflictingConcurrentRequestsCannotOverwriteTheSuccessfulInput() throws Exception {
+        var engine = new Durque(dataSource, List.of(recordWorkflow("shipment", 1)));
+        var east = new Submission("shipping", "shipment", 1, "parcel-7", "east");
+        var west = new Submission("shipping", "shipment", 1, "parcel-7", "west");
+        var outcomes =
+                race(
+                        () -> submitUnlessConflict(engine, east),
+                        () -> submitUnlessConflict(engine, west));
+
+        assertThat(outcomes).filteredOn(Optional::isPresent).hasSize(1);
+        var winner = outcomes.getFirst().isPresent() ? east : west;
+        var id = outcomes.getFirst().or(outcomes::getLast).orElseThrow();
+        assertThat(engine.find(id).orElseThrow().input()).isEqualTo(winner.input());
+        assertThat(engine.submit(winner)).isEqualTo(id);
+        var lease = engine.claim("carrier", LEASE).orElseThrow();
+        assertThat(lease.runId()).isEqualTo(id);
+        assertThat(engine.complete(lease, engine.invoke(lease))).isTrue();
+        assertThat(engine.claim("carrier", LEASE)).isEmpty();
+    }
+
     private static Workflow recordWorkflow(String name, int version) {
         return Workflow.builder(name, version)
                 .step(Step.named("record", context -> StepResult.complete(context.input())))
