@@ -125,6 +125,35 @@ class AtomicityIT extends PostgresIT {
         assertThat(engine.claim("carrier", LEASE)).isEmpty();
     }
 
+    @Test
+    void callerControlsVisibilityAndRollbackOfBusinessDataAndSubmissionTogether()
+            throws SQLException {
+        var engine = new Durque(dataSource, List.of(recordWorkflow("statement", 1)));
+        var request = new Submission("accounting", "statement", 1, "period-7", "July");
+        var account = UUID.randomUUID();
+        try (var connection = dataSource.getConnection()) {
+            assertThatThrownBy(() -> engine.submit(connection, request))
+                    .isInstanceOf(IllegalArgumentException.class);
+            connection.setAutoCommit(false);
+            credit(connection, account, 10);
+            var abandoned = engine.submit(connection, request);
+            assertThat(engine.find(abandoned)).isEmpty();
+            assertThat(credits(account)).isEmpty();
+            connection.rollback();
+            assertThat(engine.find(abandoned)).isEmpty();
+            assertThat(credits(account)).isEmpty();
+
+            credit(connection, account, 20);
+            var committed = engine.submit(connection, request);
+            assertThat(engine.find(committed)).isEmpty();
+            assertThat(credits(account)).isEmpty();
+            connection.commit();
+            assertThat(engine.find(committed).orElseThrow().input()).isEqualTo("July");
+            assertThat(credits(account)).containsExactly(20L);
+            assertThat(engine.submit(request)).isEqualTo(committed);
+        }
+    }
+
     private static Workflow recordWorkflow(String name, int version) {
         return Workflow.builder(name, version)
                 .step(Step.named("record", context -> StepResult.complete(context.input())))
