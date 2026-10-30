@@ -24,4 +24,15 @@ final class ChaosProxy implements AutoCloseable {
     private final AtomicReference<IOException> failure = new AtomicReference<>();
     private final Set<Socket> sockets = new HashSet<>();
     private boolean partitioned;
+
+    ChaosProxy(String jdbcUrl) throws IOException {
+        database = URI.create(jdbcUrl.substring("jdbc:".length()));
+        upstream = new InetSocketAddress(database.getHost(), database.getPort());
+        listener = new ServerSocket(0, 50, InetAddress.getByName("127.0.0.1"));
+        io.execute(this::accept);
+    }
+
+    String jdbcUrl() {
+        return "jdbc:postgresql://127.0.0.1:" + listener.getLocalPort() + database.getRawPath();
+    }
 }
