@@ -87,4 +87,28 @@ final class ChaosProxy implements AutoCloseable {
     synchronized void heal() {
         partitioned = false;
     }
+
+    @Override
+    public void close() throws IOException {
+        try {
+            listener.close();
+            partition();
+        } finally {
+            io.shutdown();
+            try {
+                if (!io.awaitTermination(5, SECONDS)) {
+                    io.shutdownNow();
+                    throw new IOException("TCP relay failed to stop");
+                }
+            } catch (InterruptedException e) {
+                io.shutdownNow();
+                Thread.currentThread().interrupt();
+                throw new IOException("Interrupted stopping TCP relay", e);
+            }
+        }
+        IOException error = failure.get();
+        if (error != null) {
+            throw error;
+        }
+    }
 }
