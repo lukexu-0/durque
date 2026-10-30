@@ -330,6 +330,22 @@ class AtomicityIT extends PostgresIT {
         assertThat(credits(id)).containsExactly(winner.fence());
     }
 
+    @Test
+    void failedPrimaryCannotConsumeTheRetryWhileItsHedgeCanStillWin() throws Exception {
+        var engine = new Durque(dataSource, List.of(speculativeWorkflow("dividend")));
+        var id = engine.submit(new Submission("investors", "dividend", 1, "quarter-1", "payout"));
+        var primary = engine.claim("primary", LEASE).orElseThrow();
+        var hedge = claimHedge(engine);
+        assertThat(engine.fail(primary, new IllegalStateException("primary lost upstream")))
+                .isTrue();
+        assertThat(engine.find(id).orElseThrow().steps().get("post").status())
+                .isEqualTo(StepStatus.RUNNING);
+        assertThat(engine.claim("third", LEASE)).isEmpty();
+        assertThat(engine.complete(hedge, engine.invoke(hedge))).isTrue();
+        assertThat(engine.find(id).orElseThrow().status()).isEqualTo(RunStatus.SUCCEEDED);
+        assertThat(credits(id)).containsExactly(hedge.fence());
+    }
+
     private static Workflow recordWorkflow(String name, int version) {
         return Workflow.builder(name, version)
                 .step(Step.named("record", context -> StepResult.complete(context.input())))
