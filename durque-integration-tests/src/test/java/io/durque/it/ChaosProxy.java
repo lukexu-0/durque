@@ -77,6 +77,13 @@ final class ChaosProxy implements AutoCloseable {
         }
     }
 
+    synchronized void partition() throws IOException {
+        partitioned = true;
+        for (Socket socket : sockets) {
+            socket.close();
+        }
+    }
+
     synchronized void heal() {
         partitioned = false;
     }
