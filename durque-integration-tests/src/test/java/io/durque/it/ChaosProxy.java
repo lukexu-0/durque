@@ -48,6 +48,19 @@ final class ChaosProxy implements AutoCloseable {
         }
     }
 
+    private synchronized void connect(Socket client) throws IOException {
+        if (partitioned) {
+            client.close();
+            return;
+        }
+        var server = new Socket();
+        sockets.add(client);
+        sockets.add(server);
+        server.connect(upstream, 3000);
+        io.execute(() -> relay(client, server));
+        io.execute(() -> relay(server, client));
+    }
+
     private void relay(Socket from, Socket to) {
         try (from;
                 to) {
