@@ -36,6 +36,18 @@ final class ChaosProxy implements AutoCloseable {
         return "jdbc:postgresql://127.0.0.1:" + listener.getLocalPort() + database.getRawPath();
     }
 
+    private void accept() {
+        try {
+            while (!listener.isClosed()) {
+                connect(listener.accept());
+            }
+        } catch (IOException e) {
+            if (!listener.isClosed()) {
+                failure.compareAndSet(null, e);
+            }
+        }
+    }
+
     private void relay(Socket from, Socket to) {
         try (from;
                 to) {
@@ -50,5 +62,9 @@ final class ChaosProxy implements AutoCloseable {
                 sockets.remove(to);
             }
         }
+    }
+
+    synchronized void heal() {
+        partitioned = false;
     }
 }
