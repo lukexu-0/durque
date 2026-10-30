@@ -301,6 +301,35 @@ class AtomicityIT extends PostgresIT {
         assertThat(credits(id)).containsExactly(30L);
     }
 
+    @Test
+    void concurrentSpeculativeCommitsPublishOnlyTheWinningOutputAndEffect() throws Exception {
+        var workflow = speculativeWorkflow("transfer");
+        var first = new Durque(dataSource, List.of(workflow));
+        var second = new Durque(dataSource, List.of(workflow));
+        var id = first.submit(new Submission("transfers", "transfer", 1, "swift-1", "urgent"));
+        var primary = first.claim("primary", LEASE).orElseThrow();
+        assertThatThrownBy(() -> first.checkpoint(primary, "partial", sql -> credit(sql, id, 5)))
+                .isInstanceOf(IllegalStateException.class);
+        var hedge = claimHedge(second);
+        assertThat(hedge.fence()).isNotEqualTo(primary.fence());
+        assertThat(hedge.attempt()).isEqualTo(primary.attempt());
+        assertThat(first.claim("third", LEASE)).isEmpty();
+        var left = first.invoke(primary);
+        var right = second.invoke(hedge);
+        assertThat(credits(id)).isEmpty();
+
+        var committed =
+                race(() -> first.complete(primary, left), () -> second.complete(hedge, right));
+        assertThat(committed).containsExactlyInAnyOrder(true, false);
+        var winner = committed.getFirst() ? primary : hedge;
+        assertThat(first.complete(primary, left)).isFalse();
+        assertThat(second.complete(hedge, right)).isFalse();
+        var finished = first.find(id).orElseThrow();
+        assertThat(finished.status()).isEqualTo(RunStatus.SUCCEEDED);
+        assertThat(finished.steps().get("post").output()).isEqualTo("fence-" + winner.fence());
+        assertThat(credits(id)).containsExactly(winner.fence());
+    }
+
     private static Workflow recordWorkflow(String name, int version) {
         return Workflow.builder(name, version)
                 .step(Step.named("record", context -> StepResult.complete(context.input())))
