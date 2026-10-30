@@ -26,4 +26,14 @@ public final class ChaosWorker {
         return new WorkerConfig(
                 id, 1, 1, Duration.ofSeconds(2), Duration.ofMillis(40), Duration.ofSeconds(1));
     }
+
+    static PGSimpleDataSource connections(String url, String user, String password) {
+        var source = new PGSimpleDataSource();
+        source.setURL(url);
+        source.setUser(user);
+        source.setPassword(password);
+        source.setConnectTimeout(3);
+        source.setSocketTimeout(5);
+        return source;
+    }
 }
