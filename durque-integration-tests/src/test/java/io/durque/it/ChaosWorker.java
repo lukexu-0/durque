@@ -21,4 +21,9 @@ import org.postgresql.ds.PGSimpleDataSource;
 /** Runs in its own JVM so the test can kill it without running shutdown hooks. */
 public final class ChaosWorker {
     private ChaosWorker() {}
+
+    static WorkerConfig config(String id) {
+        return new WorkerConfig(
+                id, 1, 1, Duration.ofSeconds(2), Duration.ofMillis(40), Duration.ofSeconds(1));
+    }
 }
