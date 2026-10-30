@@ -1,0 +1,24 @@
+package io.durque.it;
+
+import static java.util.concurrent.TimeUnit.SECONDS;
+
+import io.durque.SqlEffect;
+import io.durque.Step;
+import io.durque.StepResult;
+import io.durque.WorkerConfig;
+import io.durque.Workflow;
+import io.durque.postgres.Durque;
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.sql.SQLException;
+import java.time.Duration;
+import java.util.List;
+import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
+import org.postgresql.ds.PGSimpleDataSource;
+
+/** Runs in its own JVM so the test can kill it without running shutdown hooks. */
+public final class ChaosWorker {
+    private ChaosWorker() {}
+}
