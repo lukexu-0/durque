@@ -37,6 +37,29 @@ public final class ChaosWorker {
         return source;
     }
 
+    static Workflow copy(SqlEffect beforeCommit) {
+        return Workflow.builder("chaos-copy", 1)
+                .step(
+                        Step.named(
+                                        "copy",
+                                        context -> {
+                                            if (context.checkpoint() == null) {
+                                                context.save(
+                                                        "page-1",
+                                                        append(context.runId(), "page-1"));
+                                            }
+                                            return StepResult.complete(
+                                                            "resumed after " + context.checkpoint())
+                                                    .withEffect(connection -> {
+                                                        append(context.runId(), "page-2")
+                                                                .apply(connection);
+                                                        beforeCommit.apply(connection);
+                                                    });
+                                        })
+                                .retry(3, Duration.ZERO))
+                .build();
+    }
+
     static SqlEffect append(UUID runId, String entry) {
         return connection -> {
             try (var insert =
