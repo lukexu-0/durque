@@ -36,4 +36,16 @@ public final class ChaosWorker {
         source.setSocketTimeout(5);
         return source;
     }
+
+    static SqlEffect append(UUID runId, String entry) {
+        return connection -> {
+            try (var insert =
+                    connection.prepareStatement(
+                            "INSERT INTO chaos_effects (run_id, entry) VALUES (?, ?)")) {
+                insert.setObject(1, runId);
+                insert.setString(2, entry);
+                insert.executeUpdate();
+            }
+        };
+    }
 }
