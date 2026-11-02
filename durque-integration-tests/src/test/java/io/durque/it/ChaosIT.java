@@ -64,4 +64,11 @@ class ChaosIT extends PostgresIT {
         process.environment().put("CHAOS_PASSWORD", password);
         return process.redirectErrorStream(true).redirectOutput(log.toFile()).start();
     }
+
+    private static boolean deliver(Durque engine, Lease lease, CyclicBarrier ready)
+            throws Exception {
+        var result = engine.invoke(lease);
+        ready.await(5, SECONDS);
+        return engine.complete(lease, result);
+    }
 }
