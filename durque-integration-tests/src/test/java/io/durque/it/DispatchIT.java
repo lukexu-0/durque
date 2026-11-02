@@ -34,4 +34,11 @@ class DispatchIT extends PostgresIT {
             return row.getTimestamp(1).toInstant();
         }
     }
+
+    private void awaitDatabaseTime(Instant instant) {
+        await().pollDelay(Duration.ZERO)
+                .pollInterval(Duration.ofMillis(10))
+                .atMost(Duration.ofSeconds(5))
+                .until(() -> !databaseTime().isBefore(instant));
+    }
 }
