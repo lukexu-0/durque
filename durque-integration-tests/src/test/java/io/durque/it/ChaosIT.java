@@ -103,6 +103,40 @@ class ChaosIT extends PostgresIT {
         return process.redirectErrorStream(true).redirectOutput(log.toFile()).start();
     }
 
+    @Test
+    void postgresTerminatingTheCommittingBackendRollsBackBothChanges() throws Exception {
+        var workflow = debit("chaos-backend");
+        var engine =
+                new Durque(ChaosWorker.connections(jdbcUrl, username, password), List.of(workflow));
+        var id = submit(engine, workflow);
+        var lease = engine.claim("writer", LEASE).orElseThrow();
+        var result = engine.invoke(lease);
+        var interrupted =
+                result.withEffect(connection -> {
+                    result.effect().apply(connection);
+                    int pid = connection.unwrap(PGConnection.class).getBackendPID();
+                    try (var admin = dataSource.getConnection();
+                            var kill =
+                                    admin.prepareStatement(
+                                            "SELECT pg_terminate_backend(?, 3000)")) {
+                        kill.setInt(1, pid);
+                        try (var rows = kill.executeQuery()) {
+                            assertThat(rows.next()).isTrue();
+                            assertThat(rows.getBoolean(1))
+                                    .as("PostgreSQL terminated the writer")
+                                    .isTrue();
+                        }
+                    }
+                });
+        assertThatThrownBy(() -> engine.complete(lease, interrupted))
+                .isInstanceOf(DurqueException.class);
+        assertThat(entries(id)).isEmpty();
+        assertThat(engine.find(id).orElseThrow().steps().get("debit").status())
+                .isEqualTo(StepStatus.RUNNING);
+        assertThat(engine.complete(lease, result)).isTrue();
+        assertDebited(engine, id);
+    }
+
     private static boolean deliver(Durque engine, Lease lease, CyclicBarrier ready)
             throws Exception {
         var result = engine.invoke(lease);
