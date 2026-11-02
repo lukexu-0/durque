@@ -37,4 +37,13 @@ import org.postgresql.PGConnection;
 @Execution(ExecutionMode.SAME_THREAD)
 class ChaosIT extends PostgresIT {
     private static final Duration LEASE = Duration.ofSeconds(30);
+
+    @BeforeAll
+    void createLedger() throws SQLException {
+        // No uniqueness constraint: duplicate effects must be visible, not rejected by the ledger.
+        try (var connection = dataSource.getConnection();
+                var sql = connection.createStatement()) {
+            sql.execute("CREATE TABLE chaos_effects (run_id uuid NOT NULL, entry text NOT NULL)");
+        }
+    }
 }
