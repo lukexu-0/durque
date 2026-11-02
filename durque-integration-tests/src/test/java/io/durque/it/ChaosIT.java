@@ -137,6 +137,36 @@ class ChaosIT extends PostgresIT {
         assertDebited(engine, id);
     }
 
+    @Test
+    void databaseRefusingNewSessionsLeavesQueuedWorkAvailableAfterRecovery() throws Exception {
+        var workflow = debit("chaos-refusal");
+        // Unpooled: the engine must establish a new session after the server closes admission.
+        var engine =
+                new Durque(ChaosWorker.connections(jdbcUrl, username, password), List.of(workflow));
+        var id = submit(engine, workflow);
+        var maintenance = ChaosWorker.connections(ADMIN_URL, username, password);
+        try (var admin = maintenance.getConnection();
+                var sql = admin.createStatement()) {
+            String database =
+                    sql.enquoteIdentifier(jdbcUrl.substring(jdbcUrl.lastIndexOf('/') + 1), true);
+            sql.execute("ALTER DATABASE " + database + " ALLOW_CONNECTIONS false");
+            try {
+                assertThatThrownBy(() -> engine.claim("offline", LEASE))
+                        .isInstanceOf(DurqueException.class)
+                        .cause()
+                        .isInstanceOfSatisfying(
+                                SQLException.class,
+                                failure -> assertThat(failure.getSQLState()).isEqualTo("55000"));
+            } finally {
+                sql.execute("ALTER DATABASE " + database + " ALLOW_CONNECTIONS true");
+            }
+        }
+        var lease = engine.claim("back-online", LEASE).orElseThrow();
+        assertThat(lease.attempt()).isOne();
+        assertThat(engine.complete(lease, engine.invoke(lease))).isTrue();
+        assertDebited(engine, id);
+    }
+
     private static boolean deliver(Durque engine, Lease lease, CyclicBarrier ready)
             throws Exception {
         var result = engine.invoke(lease);
