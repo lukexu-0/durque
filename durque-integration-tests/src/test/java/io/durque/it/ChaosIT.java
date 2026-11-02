@@ -71,4 +71,18 @@ class ChaosIT extends PostgresIT {
         ready.await(5, SECONDS);
         return engine.complete(lease, result);
     }
+
+    private static Workflow debit(String name) {
+        return Workflow.builder(name, 1)
+                .step(
+                        Step.named(
+                                        "debit",
+                                        context ->
+                                                StepResult.complete("paid")
+                                                        .withEffect(
+                                                                ChaosWorker.append(
+                                                                        context.runId(), "debit")))
+                                .retry(3, Duration.ZERO))
+                .build();
+    }
 }
