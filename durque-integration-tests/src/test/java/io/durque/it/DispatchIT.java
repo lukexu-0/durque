@@ -99,4 +99,8 @@ class DispatchIT extends PostgresIT {
     private static UUID submit(Durque engine, String tenant, Workflow workflow, String key) {
         return engine.submit(new Submission(tenant, workflow.name(), workflow.version(), key, key));
     }
+
+    private static Lease take(Durque engine) {
+        return engine.claim("worker", LEASE).orElseThrow();
+    }
 }
