@@ -167,6 +167,54 @@ class ChaosIT extends PostgresIT {
         assertDebited(engine, id);
     }
 
+    @Test
+    void partitionCutsAnOpenTransactionAndTheReconnectedOwnerIsFenced() throws Exception {
+        var workflow = debit("chaos-partition");
+        var healthy = new Durque(dataSource, List.of(workflow));
+        var id = submit(healthy, workflow);
+        try (var link = new ChaosProxy(jdbcUrl)) {
+            var isolated =
+                    new Durque(
+                            ChaosWorker.connections(link.jdbcUrl(), username, password),
+                            List.of(workflow));
+            var stale = isolated.claim("isolated", Duration.ofSeconds(2)).orElseThrow();
+            var result = isolated.invoke(stale);
+            var interrupted =
+                    result.withEffect(connection -> {
+                        result.effect().apply(connection);
+                        try {
+                            link.partition();
+                        } catch (IOException e) {
+                            throw new AssertionError("Cannot cut TCP link", e);
+                        }
+                    });
+            assertThatThrownBy(() -> isolated.complete(stale, interrupted))
+                    .isInstanceOf(DurqueException.class);
+            assertThatThrownBy(() -> isolated.heartbeat(stale, LEASE))
+                    .isInstanceOf(DurqueException.class);
+            assertThat(entries(id)).isEmpty();
+
+            var current =
+                    await().atMost(10, SECONDS)
+                            .until(() -> healthy.claim("healthy", LEASE), Optional::isPresent)
+                            .orElseThrow();
+            assertThat(current.runId()).isEqualTo(id);
+            assertThat(current.attempt()).isEqualTo(2);
+            assertThat(current.fence()).isGreaterThan(stale.fence());
+            link.heal();
+            assertThat(isolated.heartbeat(stale, LEASE)).isFalse();
+            assertThatThrownBy(() ->
+                            isolated.checkpoint(
+                                    stale, "obsolete", ChaosWorker.append(id, "obsolete")))
+                    .isInstanceOf(LostLeaseException.class);
+            assertThat(isolated.complete(stale, result)).isFalse();
+            assertThat(isolated.fail(stale, new IOException("late failure"))).isFalse();
+            assertThat(entries(id)).isEmpty();
+            assertThat(healthy.complete(current, healthy.invoke(current))).isTrue();
+            assertDebited(isolated, id);
+        }
+    }
+
     private static boolean deliver(Durque engine, Lease lease, CyclicBarrier ready)
             throws Exception {
         var result = engine.invoke(lease);
