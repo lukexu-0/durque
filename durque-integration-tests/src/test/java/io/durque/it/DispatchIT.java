@@ -49,4 +49,12 @@ class DispatchIT extends PostgresIT {
     private static Workflow workflow(String name, Step.Builder step) {
         return Workflow.builder(name, 1).step(step).build();
     }
+
+    private static Step.Builder work() {
+        return Step.named("work", context -> StepResult.complete(context.input()));
+    }
+
+    private static UUID submit(Durque engine, String tenant, Workflow workflow, String key) {
+        return engine.submit(new Submission(tenant, workflow.name(), workflow.version(), key, key));
+    }
 }
