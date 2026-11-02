@@ -90,4 +90,20 @@ class ChaosIT extends PostgresIT {
         return engine.submit(
                 new Submission(workflow.name(), workflow.name(), 1, "request", "input"));
     }
+
+    private List<String> entries(UUID id) throws SQLException {
+        try (var connection = dataSource.getConnection();
+                var query =
+                        connection.prepareStatement(
+                                "SELECT entry FROM chaos_effects WHERE run_id = ? ORDER BY entry")) {
+            query.setObject(1, id);
+            try (var rows = query.executeQuery()) {
+                var entries = new ArrayList<String>();
+                while (rows.next()) {
+                    entries.add(rows.getString(1));
+                }
+                return entries;
+            }
+        }
+    }
 }
