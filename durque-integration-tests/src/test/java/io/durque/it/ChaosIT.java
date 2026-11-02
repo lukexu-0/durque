@@ -46,4 +46,22 @@ class ChaosIT extends PostgresIT {
             sql.execute("CREATE TABLE chaos_effects (run_id uuid NOT NULL, entry text NOT NULL)");
         }
     }
+
+    private Process launch(Path pending, Path log) throws IOException {
+        // Failsafe may expose only the booter JAR via java.class.path.
+        var classpath =
+                System.getProperty(
+                        "surefire.test.class.path", System.getProperty("java.class.path"));
+        var process =
+                new ProcessBuilder(
+                        Path.of(System.getProperty("java.home"), "bin", "java").toString(),
+                        "-cp",
+                        classpath,
+                        ChaosWorker.class.getName(),
+                        pending.toAbsolutePath().toString());
+        process.environment().put("CHAOS_URL", jdbcUrl);
+        process.environment().put("CHAOS_USER", username);
+        process.environment().put("CHAOS_PASSWORD", password);
+        return process.redirectErrorStream(true).redirectOutput(log.toFile()).start();
+    }
 }
