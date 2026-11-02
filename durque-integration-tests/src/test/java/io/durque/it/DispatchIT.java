@@ -41,4 +41,12 @@ class DispatchIT extends PostgresIT {
                 .atMost(Duration.ofSeconds(5))
                 .until(() -> !databaseTime().isBefore(instant));
     }
+
+    private Durque engine(Workflow... workflows) {
+        return new Durque(dataSource, List.of(workflows));
+    }
+
+    private static Workflow workflow(String name, Step.Builder step) {
+        return Workflow.builder(name, 1).step(step).build();
+    }
 }
