@@ -47,6 +47,44 @@ class ChaosIT extends PostgresIT {
         }
     }
 
+    @Test
+    void killedWorkerLeavesOnlyCommittedPagesAndAReplacementResumes(@TempDir Path directory)
+            throws Exception {
+        var workflow = ChaosWorker.copy(SqlEffect.NONE);
+        var engine = new Durque(dataSource, List.of(workflow));
+        var id = submit(engine, workflow);
+        var pending = directory.resolve("pending");
+        var log = directory.resolve("child.log");
+        var child = launch(pending, log);
+        try {
+            await().atMost(20, SECONDS).until(() -> Files.exists(pending) || !child.isAlive());
+            if (!child.isAlive()) {
+                throw new AssertionError("Worker exited before kill: " + Files.readString(log));
+            }
+            assertThat(entries(id)).containsExactly("page-1");
+        } finally {
+            child.destroyForcibly();
+            assertThat(child.waitFor(5, SECONDS)).as("child JVM stopped").isTrue();
+        }
+        assertThat(child.exitValue()).isNotZero();
+        var interrupted = engine.find(id).orElseThrow().steps().get("copy");
+        assertThat(interrupted.status()).isEqualTo(StepStatus.RUNNING);
+        assertThat(interrupted.attempt()).isOne();
+        assertThat(interrupted.checkpoint()).isEqualTo("page-1");
+        assertThat(entries(id)).containsExactly("page-1");
+
+        var replacement = engine.start(ChaosWorker.config("replacement"));
+        try (replacement) {
+            await().atMost(12, SECONDS)
+                    .until(() -> engine.find(id).orElseThrow().status().terminal());
+        }
+        var recovered = engine.find(id).orElseThrow();
+        assertThat(recovered.status()).isEqualTo(RunStatus.SUCCEEDED);
+        assertThat(recovered.steps().get("copy").attempt()).isEqualTo(2);
+        assertThat(recovered.steps().get("copy").output()).isEqualTo("resumed after page-1");
+        assertThat(entries(id)).containsExactly("page-1", "page-2");
+    }
+
     private Process launch(Path pending, Path log) throws IOException {
         // Failsafe may expose only the booter JAR via java.class.path.
         var classpath =
