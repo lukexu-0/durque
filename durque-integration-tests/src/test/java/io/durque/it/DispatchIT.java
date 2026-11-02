@@ -25,4 +25,13 @@ import org.junit.jupiter.api.Test;
 
 class DispatchIT extends PostgresIT {
     private static final Duration LEASE = Duration.ofMinutes(2);
+
+    private Instant databaseTime() throws SQLException {
+        try (var c = dataSource.getConnection();
+                var query = c.createStatement();
+                var row = query.executeQuery("SELECT clock_timestamp()")) {
+            row.next();
+            return row.getTimestamp(1).toInstant();
+        }
+    }
 }
