@@ -22,6 +22,38 @@ import org.postgresql.ds.PGSimpleDataSource;
 public final class ChaosWorker {
     private ChaosWorker() {}
 
+    public static void main(String[] args) throws Exception {
+        var parent = ProcessHandle.current().parent().orElseThrow();
+        var source =
+                connections(
+                        System.getenv("CHAOS_URL"),
+                        System.getenv("CHAOS_USER"),
+                        System.getenv("CHAOS_PASSWORD"));
+        var abort = new CountDownLatch(1);
+        var workflow =
+                copy(connection -> {
+                    // Signal only after both the durable checkpoint and the uncommitted INSERT.
+                    try {
+                        Files.createFile(Path.of(args[0]));
+                        abort.await(30, SECONDS);
+                    } catch (IOException e) {
+                        throw new SQLException("Cannot signal parent", e);
+                    } catch (InterruptedException e) {
+                        Thread.currentThread().interrupt();
+                        throw new SQLException(e);
+                    }
+                    throw new SQLException("Child was not killed in the commit window");
+                });
+        var worker = new Durque(source, List.of(workflow)).start(config("child"));
+        try (worker) {
+            try {
+                parent.onExit().get(35, SECONDS);
+            } finally {
+                abort.countDown();
+            }
+        }
+    }
+
     static WorkerConfig config(String id) {
         return new WorkerConfig(
                 id, 1, 1, Duration.ofSeconds(2), Duration.ofMillis(40), Duration.ofSeconds(1));
