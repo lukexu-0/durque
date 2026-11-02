@@ -85,4 +85,9 @@ class ChaosIT extends PostgresIT {
                                 .retry(3, Duration.ZERO))
                 .build();
     }
+
+    private static UUID submit(Durque engine, Workflow workflow) {
+        return engine.submit(
+                new Submission(workflow.name(), workflow.name(), 1, "request", "input"));
+    }
 }
