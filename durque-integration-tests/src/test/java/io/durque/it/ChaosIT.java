@@ -215,6 +215,27 @@ class ChaosIT extends PostgresIT {
         }
     }
 
+    @Test
+    void concurrentDeliveriesOfTheSameLeaseCommitExactlyOneDebit() throws Exception {
+        var workflow = debit("chaos-duplicate");
+        var first = new Durque(dataSource, List.of(workflow));
+        var second = new Durque(dataSource, List.of(workflow));
+        var id = submit(first, workflow);
+        var lease = first.claim("duplicate", LEASE).orElseThrow();
+        var ready = new CyclicBarrier(2);
+        var pool = Executors.newVirtualThreadPerTaskExecutor();
+        try {
+            var left = pool.submit(() -> deliver(first, lease, ready));
+            var right = pool.submit(() -> deliver(second, lease, ready));
+            assertThat(List.of(left.get(10, SECONDS), right.get(10, SECONDS)))
+                    .containsExactlyInAnyOrder(true, false);
+        } finally {
+            pool.shutdownNow();
+            assertThat(pool.awaitTermination(5, SECONDS)).as("delivery threads stopped").isTrue();
+        }
+        assertDebited(first, id);
+    }
+
     private static boolean deliver(Durque engine, Lease lease, CyclicBarrier ready)
             throws Exception {
         var result = engine.invoke(lease);
