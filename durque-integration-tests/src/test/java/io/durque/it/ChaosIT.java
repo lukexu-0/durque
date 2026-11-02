@@ -129,6 +129,13 @@ class ChaosIT extends PostgresIT {
                 new Submission(workflow.name(), workflow.name(), 1, "request", "input"));
     }
 
+    private void assertDebited(Durque engine, UUID id) throws SQLException {
+        var run = engine.find(id).orElseThrow();
+        assertThat(run.status()).isEqualTo(RunStatus.SUCCEEDED);
+        assertThat(run.steps().get("debit").output()).isEqualTo("paid");
+        assertThat(entries(id)).containsExactly("debit");
+    }
+
     private List<String> entries(UUID id) throws SQLException {
         try (var connection = dataSource.getConnection();
                 var query =
