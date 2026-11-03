@@ -172,6 +172,35 @@ class DispatchIT extends PostgresIT {
         assertThat(next.runId()).isEqualTo(winner.runId().equals(a) ? b : a);
     }
 
+    @Test
+    void aHedgeSharesTheRoundButRequiresItsOwnQuotaSlotAndToken() {
+        Workflow flow =
+                workflow("slow", work().speculateAfter(Duration.ofMillis(1)).bucket("hedges"));
+        Durque first = engine(flow);
+        Durque second = engine(flow);
+        first.configureBucket("hedges", new BucketPolicy(3, 0.001));
+        first.configureTenant("hedging", new TenantPolicy(1, 1));
+        submit(first, "hedging", flow, "slow");
+        Lease primary = take(first);
+        awaitDatabaseTime(primary.expiresAt().minus(LEASE).plusMillis(1));
+        assertThat(second.claim("over-quota", LEASE)).isEmpty();
+
+        first.configureTenant("hedging", new TenantPolicy(1, 10));
+        Lease hedge = second.claim("hedger", LEASE).orElseThrow();
+        assertThat(hedge.speculative()).isTrue();
+        assertThat(hedge.runId()).isEqualTo(primary.runId());
+        assertThat(hedge.attempt()).isEqualTo(primary.attempt()).isEqualTo(1);
+        assertThat(hedge.fence()).isGreaterThan(primary.fence());
+        assertThat(first.claim("third-copy", LEASE)).isEmpty();
+        assertThat(second.complete(hedge, StepResult.complete("fast"))).isTrue();
+        assertThat(first.heartbeat(primary, LEASE)).isFalse();
+
+        UUID last = submit(first, "hedging", flow, "last-token");
+        assertThat(take(first).runId()).isEqualTo(last);
+        submit(first, "hedging", flow, "no-tokens");
+        assertThat(second.claim("over-budget", LEASE)).isEmpty();
+    }
+
     private Instant databaseTime() throws SQLException {
         try (var c = dataSource.getConnection();
                 var query = c.createStatement();
