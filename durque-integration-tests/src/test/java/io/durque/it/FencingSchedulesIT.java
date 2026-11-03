@@ -78,4 +78,18 @@ class FencingSchedulesIT extends PostgresIT {
             assertThat(update.executeUpdate()).isOne();
         }
     }
+
+    private void expire(Lease lease) throws SQLException {
+        try (var connection = dataSource.getConnection();
+                var update =
+                        connection.prepareStatement(
+                                """
+                                UPDATE durque.attempts SET expires_at = clock_timestamp()
+                                WHERE run_id = ? AND fence = ? AND status = 'ACTIVE'
+                                """)) {
+            update.setObject(1, lease.runId());
+            update.setLong(2, lease.fence());
+            assertThat(update.executeUpdate()).isOne();
+        }
+    }
 }
