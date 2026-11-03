@@ -65,4 +65,17 @@ class FencingSchedulesIT extends PostgresIT {
         assertThat(lease.speculative()).isEqualTo(speculative);
         return new Delivery(lease, engine.invoke(lease));
     }
+
+    private void makeHedgeDue(UUID run) throws SQLException {
+        try (var connection = dataSource.getConnection();
+                var update =
+                        connection.prepareStatement(
+                                """
+                                UPDATE durque.steps SET hedge_at = clock_timestamp()
+                                WHERE run_id = ? AND name = 'publish' AND hedge_at IS NOT NULL
+                                """)) {
+            update.setObject(1, run);
+            assertThat(update.executeUpdate()).isOne();
+        }
+    }
 }
