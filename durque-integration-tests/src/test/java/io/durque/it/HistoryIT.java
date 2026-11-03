@@ -27,4 +27,19 @@ import org.junit.jupiter.params.provider.EnumSource;
 
 class HistoryIT extends PostgresIT {
     private static final Duration LEASE = Duration.ofSeconds(30);
+
+    @BeforeAll
+    void createJournal() throws SQLException {
+        try (var connection = dataSource.getConnection();
+                var sql = connection.createStatement()) {
+            sql.execute(
+                    """
+                    create table public.journal (
+                        seq bigint generated always as identity primary key,
+                        run_id uuid not null,
+                        entry text not null
+                    )
+                    """);
+        }
+    }
 }
