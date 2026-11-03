@@ -110,6 +110,27 @@ class DispatchIT extends PostgresIT {
     }
 
     @Test
+    void missingOrSpentBucketDoesNotBlockOtherWorkAndReconfigurationDoesNotMintTokens() {
+        Workflow gated = workflow("gated", work().bucket("shared").cost(100));
+        Workflow open = workflow("open", work());
+        Durque first = engine(gated, open);
+        Durque second = engine(gated, open);
+        UUID waiting = submit(first, "publisher", gated, "before-config");
+        UUID free = submit(first, "publisher", open, "free");
+        assertThat(take(second).runId()).isEqualTo(free);
+        assertThat(first.claim("unconfigured", LEASE)).isEmpty();
+
+        var policy = new BucketPolicy(1, 0.001);
+        first.configureBucket("shared", policy);
+        assertThat(take(first).runId()).isEqualTo(waiting);
+        submit(second, "subscriber", gated, "blocked");
+        UUID unrelated = submit(second, "subscriber", open, "unrelated");
+        second.configureBucket("shared", policy);
+        assertThat(take(second).runId()).isEqualTo(unrelated);
+        assertThat(first.claim("spent", LEASE)).isEmpty();
+    }
+
+    @Test
     void competingTenantsShareOnePhysicalTokenAndRefillAtTheConfiguredRate() throws Exception {
         Workflow flow = workflow("metered", work().bucket("meter"));
         Durque left = engine(flow);
