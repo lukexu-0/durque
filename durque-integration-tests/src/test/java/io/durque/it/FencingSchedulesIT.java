@@ -25,4 +25,12 @@ import org.junit.jupiter.api.parallel.ExecutionMode;
 @Execution(ExecutionMode.SAME_THREAD)
 class FencingSchedulesIT extends PostgresIT {
     private static final Duration LEASE = Duration.ofMinutes(5);
+
+    private enum Operation {
+        CLAIM,
+        COMMIT,
+        FAIL,
+        EXPIRE,
+        REDELIVER
+    }
 }
