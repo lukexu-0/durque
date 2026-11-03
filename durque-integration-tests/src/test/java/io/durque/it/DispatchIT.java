@@ -27,6 +27,31 @@ class DispatchIT extends PostgresIT {
     private static final Duration LEASE = Duration.ofMinutes(2);
 
     @Test
+    void twoDispatchersShareTurnsAndCarryUnusedCreditAcrossVariableCostClaims() {
+        Workflow heavy = workflow("heavy", work().cost(2));
+        Workflow light = workflow("light", work());
+        Durque first = engine(heavy, light);
+        Durque second = engine(heavy, light);
+        first.configureTenant("gold", new TenantPolicy(3, 20));
+        first.configureTenant("silver", new TenantPolicy(1, 20));
+        for (int i = 0; i < 8; i++) {
+            submit(first, "gold", heavy, "heavy-" + i);
+            submit(first, "silver", light, "light-" + i);
+        }
+
+        var order = new ArrayList<String>();
+        for (int i = 0; i < 10; i++) {
+            Durque dispatcher = i % 2 == 0 ? first : second;
+            order.add(take(dispatcher).workflow());
+        }
+        // Two rounds of 3:1 service buy three cost-2 jobs and two cost-1 jobs.
+        assertThat(order)
+                .containsExactly(
+                        "heavy", "light", "heavy", "heavy", "light", "heavy", "light", "heavy",
+                        "heavy", "light");
+    }
+
+    @Test
     void competingTenantsShareOnePhysicalTokenAndRefillAtTheConfiguredRate() throws Exception {
         Workflow flow = workflow("metered", work().bucket("meter"));
         Durque left = engine(flow);
