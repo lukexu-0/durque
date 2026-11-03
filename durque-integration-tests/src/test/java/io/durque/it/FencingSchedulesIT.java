@@ -56,6 +56,79 @@ class FencingSchedulesIT extends PostgresIT {
         return true;
     }
 
+    private void exercise(Durque engine, List<Event> events) throws Exception {
+        var run = engine.submit(new Submission("schedules", "fencing", 1, events.toString(), ""));
+        var deliveries = new LinkedHashMap<String, Delivery>();
+        deliveries.put("A", claim(engine, run, "A", 1, false));
+        boolean overlap = events.getFirst().operation() == Operation.CLAIM;
+        Lease winner = null;
+        for (var event : events) {
+            var delivery = deliveries.get(event.worker());
+            switch (event.operation()) {
+                case CLAIM -> {
+                    if (overlap) {
+                        makeHedgeDue(run);
+                    } else {
+                        engine.reconcile(2);
+                    }
+                    var next = claim(engine, run, "B", overlap ? 1 : 2, overlap);
+                    assertThat(next.lease().fence())
+                            .isNotEqualTo(deliveries.get("A").lease().fence());
+                    deliveries.put("B", next);
+                }
+                case EXPIRE -> {
+                    expire(delivery.lease());
+                    assertThat(engine.heartbeat(delivery.lease(), LEASE)).isFalse();
+                }
+                case FAIL ->
+                        assertThat(
+                                        engine.fail(
+                                                delivery.lease(),
+                                                new IllegalStateException("failed")))
+                                .isEqualTo(winner == null);
+                case COMMIT -> {
+                    assertThat(engine.complete(delivery.lease(), delivery.result()))
+                            .isEqualTo(winner == null);
+                    if (winner == null) {
+                        winner = delivery.lease();
+                    }
+                }
+                case REDELIVER ->
+                        assertThat(engine.complete(delivery.lease(), delivery.result())).isFalse();
+            }
+        }
+
+        engine.reconcile(2);
+        // Two failed siblings consume one round; sequential failures exhaust both rounds.
+        if (winner == null && overlap) {
+            var retry = claim(engine, run, "retry", 2, false);
+            for (var stale : deliveries.values()) {
+                assertThat(engine.complete(stale.lease(), stale.result())).isFalse();
+            }
+            assertThat(engine.complete(retry.lease(), retry.result())).isTrue();
+            winner = retry.lease();
+        }
+        var view = engine.find(run).orElseThrow();
+        var step = view.steps().get("publish");
+        var writes = fences("SELECT fence FROM publications WHERE run_id = ?", run);
+        if (winner == null) {
+            assertThat(view.status()).isEqualTo(RunStatus.FAILED);
+            assertThat(step.status()).isEqualTo(StepStatus.FAILED);
+            assertThat(writes).isEmpty();
+        } else {
+            assertThat(view.status()).isEqualTo(RunStatus.SUCCEEDED);
+            assertThat(step.status()).isEqualTo(StepStatus.SUCCEEDED);
+            assertThat(step.output()).isEqualTo(Long.toString(winner.fence()));
+            assertThat(writes).containsExactly(winner.fence());
+        }
+        assertThat(
+                        fences(
+                                "SELECT fence FROM durque.attempts WHERE run_id = ? AND status = 'ACTIVE'",
+                                run))
+                .isEmpty();
+        assertThat(engine.claim("probe", LEASE)).isEmpty();
+    }
+
     private static Delivery claim(
             Durque engine, UUID run, String worker, int round, boolean speculative)
             throws Exception {
