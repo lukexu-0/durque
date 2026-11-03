@@ -94,6 +94,22 @@ class DispatchIT extends PostgresIT {
     }
 
     @Test
+    void unsupportedVersionsAndIncompatibleRevisionsDoNotHideCompatibleWork() {
+        Workflow old = workflow("rolling", work());
+        Workflow current = Workflow.builder("rolling", 2).step(work()).build();
+        Workflow incompatible =
+                Workflow.builder("rolling", 1).revision("different").step(work()).build();
+        Durque submitter = engine(old, current);
+        Durque worker = engine(incompatible, current);
+        UUID previous = submit(submitter, "rollout", old, "old");
+        UUID compatible = submit(submitter, "rollout", current, "new");
+
+        assertThat(take(worker).runId()).isEqualTo(compatible);
+        assertThat(worker.claim("another", LEASE)).isEmpty();
+        assertThat(take(engine(old)).runId()).isEqualTo(previous);
+    }
+
+    @Test
     void competingTenantsShareOnePhysicalTokenAndRefillAtTheConfiguredRate() throws Exception {
         Workflow flow = workflow("metered", work().bucket("meter"));
         Durque left = engine(flow);
