@@ -43,6 +43,70 @@ class FencingSchedulesIT extends PostgresIT {
 
     private record Delivery(Lease lease, StepResult result) {}
 
+    @TestFactory
+    List<DynamicTest> onlyTheFirstLiveCommitCanPublish() throws SQLException {
+        var workflow =
+                Workflow.builder("fencing", 1)
+                        .step(
+                                Step.named(
+                                                "publish",
+                                                context ->
+                                                        StepResult.complete(
+                                                                        Long.toString(
+                                                                                context.fence()))
+                                                                .withEffect(connection -> {
+                                                                    try (var insert =
+                                                                            connection
+                                                                                    .prepareStatement(
+                                                                                            "INSERT INTO publications(run_id, fence) VALUES (?, ?)")) {
+                                                                        insert.setObject(
+                                                                                1, context.runId());
+                                                                        insert.setLong(
+                                                                                2, context.fence());
+                                                                        insert.executeUpdate();
+                                                                    }
+                                                                }))
+                                        .retry(2, Duration.ZERO)
+                                        .speculateAfter(Duration.ofMinutes(1)))
+                        .build();
+        var engine = new Durque(dataSource, List.of(workflow));
+        // Deliberately no uniqueness constraint: even identical duplicate writes must be visible.
+        try (var connection = dataSource.getConnection();
+                var statement = connection.createStatement()) {
+            statement.execute(
+                    "CREATE TABLE publications(run_id uuid NOT NULL, fence bigint NOT NULL)");
+        }
+
+        // Fix A's claim first by symmetry. Shuffle A's two remaining messages into B's three,
+        // preserving each sender's order. A result can arrive again even after failure or expiry.
+        var tests = new ArrayList<DynamicTest>();
+        var outcomes = List.of(Operation.COMMIT, Operation.FAIL, Operation.EXPIRE);
+        for (var a : outcomes) {
+            for (var b : outcomes) {
+                for (int first = 0; first < 4; first++) {
+                    for (int second = first + 1; second < 5; second++) {
+                        var events =
+                                new ArrayList<>(
+                                        List.of(
+                                                new Event("B", Operation.CLAIM),
+                                                new Event("B", b),
+                                                new Event("B", Operation.REDELIVER)));
+                        events.add(first, new Event("A", a));
+                        events.add(second, new Event("A", Operation.REDELIVER));
+                        if (feasible(events)) {
+                            tests.add(
+                                    dynamicTest(events.toString(), () -> exercise(engine, events)));
+                        }
+                    }
+                }
+            }
+        }
+        // 3 x 3 outcomes, 10 shuffles each, less 12 post-commit claims and 6 post-revocation
+        // expiries.
+        assertThat(tests).hasSize(72);
+        return tests;
+    }
+
     private static boolean feasible(List<Event> events) {
         boolean committed = false;
         for (var event : events) {
