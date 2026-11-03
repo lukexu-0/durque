@@ -55,4 +55,14 @@ class FencingSchedulesIT extends PostgresIT {
         }
         return true;
     }
+
+    private static Delivery claim(
+            Durque engine, UUID run, String worker, int round, boolean speculative)
+            throws Exception {
+        var lease = engine.claim(worker, LEASE).orElseThrow();
+        assertThat(lease.runId()).isEqualTo(run);
+        assertThat(lease.attempt()).isEqualTo(round);
+        assertThat(lease.speculative()).isEqualTo(speculative);
+        return new Delivery(lease, engine.invoke(lease));
+    }
 }
