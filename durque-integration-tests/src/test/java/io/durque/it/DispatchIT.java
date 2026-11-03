@@ -248,6 +248,36 @@ class DispatchIT extends PostgresIT {
         assertThat(engine.nextDeadline()).contains(due);
     }
 
+    @Test
+    void lockedRunsAndBucketsDoNotBlockUnrelatedReadyWorkInTheSameQueue() throws Exception {
+        Workflow flow = workflow("locked", work());
+        Workflow gated = workflow("lockedBucket", work().bucket("locked"));
+        Durque engine = engine(flow, gated);
+        engine.configureBucket("locked", new BucketPolicy(1, 0.001));
+        UUID locked = submit(engine, "locks", flow, "locked");
+        UUID waiting = submit(engine, "locks", gated, "waiting");
+        UUID next = submit(engine, "locks", flow, "available");
+        try (var pool = Executors.newVirtualThreadPerTaskExecutor();
+                var blocker = dataSource.getConnection()) {
+            blocker.setAutoCommit(false);
+            try (var lock =
+                    blocker.prepareStatement(
+                            """
+                            SELECT r.id FROM durque.runs r CROSS JOIN durque.buckets b
+                            WHERE r.id = ? AND b.name = 'locked' FOR UPDATE OF r, b
+                            """)) {
+                lock.setObject(1, locked);
+                lock.execute();
+                var claim = pool.submit(() -> take(engine));
+                assertThat(claim.get(5, TimeUnit.SECONDS).runId()).isEqualTo(next);
+            } finally {
+                blocker.rollback();
+            }
+        }
+        assertThat(take(engine).runId()).isEqualTo(locked);
+        assertThat(take(engine).runId()).isEqualTo(waiting);
+    }
+
     private Instant databaseTime() throws SQLException {
         try (var c = dataSource.getConnection();
                 var query = c.createStatement();
