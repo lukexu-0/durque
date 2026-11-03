@@ -201,6 +201,37 @@ class DispatchIT extends PostgresIT {
         assertThat(second.claim("over-budget", LEASE)).isEmpty();
     }
 
+    @Test
+    void heartbeatRequiresItsOwnerAndCannotReviveAFailedOrExpiredAttempt() {
+        Workflow flow = workflow("pulse", work().retry(1, Duration.ZERO));
+        Durque engine = engine(flow);
+        submit(engine, "pulses", flow, "failed");
+        Lease active = take(engine);
+        Lease impostor =
+                new Lease(
+                        active.runId(),
+                        active.workflow(),
+                        active.version(),
+                        active.step(),
+                        active.attempt(),
+                        active.fence(),
+                        "not-the-owner",
+                        false,
+                        false,
+                        active.expiresAt());
+        assertThat(engine.heartbeat(impostor, LEASE)).isFalse();
+        assertThat(engine.heartbeat(active, LEASE.plusMinutes(1))).isTrue();
+        assertThat(engine.nextDeadline().orElseThrow()).isAfter(active.expiresAt());
+        assertThat(engine.fail(active, new IllegalStateException("handler failed"))).isTrue();
+        assertThat(engine.heartbeat(active, LEASE)).isFalse();
+
+        submit(engine, "pulses", flow, "expired");
+        Lease expired = engine.claim("departed", Duration.ofMillis(150)).orElseThrow();
+        awaitDatabaseTime(expired.expiresAt());
+        assertThat(engine.heartbeat(expired, LEASE)).isFalse();
+        assertThat(engine.complete(expired, StepResult.complete("too late"))).isFalse();
+    }
+
     private Instant databaseTime() throws SQLException {
         try (var c = dataSource.getConnection();
                 var query = c.createStatement();
