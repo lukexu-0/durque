@@ -76,6 +76,24 @@ class DispatchIT extends PostgresIT {
     }
 
     @Test
+    void aFullQueueCannotIdleOtherTenantsAndCompletionReleasesItsSlot() {
+        Workflow flow = workflow("quota", work());
+        Durque first = engine(flow);
+        Durque second = engine(flow);
+        first.configureTenant("limited", new TenantPolicy(100, 1));
+        UUID running = submit(first, "limited", flow, "first");
+        Lease lease = take(first);
+        assertThat(lease.runId()).isEqualTo(running);
+
+        UUID queued = submit(first, "limited", flow, "second");
+        UUID other = submit(first, "available", flow, "other");
+        assertThat(take(second).runId()).isEqualTo(other);
+        assertThat(second.claim("another", LEASE)).isEmpty();
+        assertThat(first.complete(lease, StepResult.complete("done"))).isTrue();
+        assertThat(take(second).runId()).isEqualTo(queued);
+    }
+
+    @Test
     void competingTenantsShareOnePhysicalTokenAndRefillAtTheConfiguredRate() throws Exception {
         Workflow flow = workflow("metered", work().bucket("meter"));
         Durque left = engine(flow);
