@@ -42,4 +42,17 @@ class FencingSchedulesIT extends PostgresIT {
     }
 
     private record Delivery(Lease lease, StepResult result) {}
+
+    private static boolean feasible(List<Event> events) {
+        boolean committed = false;
+        for (var event : events) {
+            if (committed
+                    && (event.operation() == Operation.CLAIM
+                            || event.operation() == Operation.EXPIRE)) {
+                return false;
+            }
+            committed |= event.operation() == Operation.COMMIT;
+        }
+        return true;
+    }
 }
