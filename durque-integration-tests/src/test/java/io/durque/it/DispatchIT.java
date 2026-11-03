@@ -232,6 +232,22 @@ class DispatchIT extends PostgresIT {
         assertThat(engine.complete(expired, StepResult.complete("too late"))).isFalse();
     }
 
+    @Test
+    void anUnrepresentableRefillTimeCannotHideAnotherTimer() {
+        Workflow frozen = workflow("frozen", work().bucket("frozen"));
+        Workflow timer = workflow("timer", work().delay(Duration.ofHours(1)));
+        Durque engine = engine(frozen, timer);
+        engine.configureBucket("frozen", new BucketPolicy(1, 1e-30));
+        submit(engine, "timers", frozen, "initial");
+        assertThat(engine.complete(take(engine), StepResult.complete("done"))).isTrue();
+        submit(engine, "timers", frozen, "blocked");
+        assertThat(engine.nextDeadline()).isEmpty();
+
+        UUID delayed = submit(engine, "timers", timer, "delayed");
+        Instant due = engine.find(delayed).orElseThrow().steps().get("work").dueAt();
+        assertThat(engine.nextDeadline()).contains(due);
+    }
+
     private Instant databaseTime() throws SQLException {
         try (var c = dataSource.getConnection();
                 var query = c.createStatement();
