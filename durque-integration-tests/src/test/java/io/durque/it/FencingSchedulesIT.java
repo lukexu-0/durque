@@ -92,4 +92,18 @@ class FencingSchedulesIT extends PostgresIT {
             assertThat(update.executeUpdate()).isOne();
         }
     }
+
+    private List<Long> fences(String query, UUID run) throws SQLException {
+        try (var connection = dataSource.getConnection();
+                var select = connection.prepareStatement(query)) {
+            select.setObject(1, run);
+            try (var rows = select.executeQuery()) {
+                var fences = new ArrayList<Long>();
+                while (rows.next()) {
+                    fences.add(rows.getLong(1));
+                }
+                return fences;
+            }
+        }
+    }
 }
