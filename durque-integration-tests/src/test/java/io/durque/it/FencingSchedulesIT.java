@@ -33,4 +33,13 @@ class FencingSchedulesIT extends PostgresIT {
         EXPIRE,
         REDELIVER
     }
+
+    private record Event(String worker, Operation operation) {
+        @Override
+        public String toString() {
+            return worker + ":" + operation;
+        }
+    }
+
+    private record Delivery(Lease lease, StepResult result) {}
 }
