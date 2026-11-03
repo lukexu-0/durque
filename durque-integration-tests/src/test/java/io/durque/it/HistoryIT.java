@@ -1,0 +1,30 @@
+package io.durque.it;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+import io.durque.HistoryEntry;
+import io.durque.IdempotencyConflictException;
+import io.durque.RunStatus;
+import io.durque.SqlEffect;
+import io.durque.Step;
+import io.durque.StepResult;
+import io.durque.StepStatus;
+import io.durque.Submission;
+import io.durque.Workflow;
+import io.durque.postgres.Durque;
+import io.durque.postgres.Lease;
+import java.sql.SQLException;
+import java.time.Duration;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.NoSuchElementException;
+import java.util.UUID;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
+
+class HistoryIT extends PostgresIT {
+    private static final Duration LEASE = Duration.ofSeconds(30);
+}
