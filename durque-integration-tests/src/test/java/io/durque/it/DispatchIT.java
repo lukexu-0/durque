@@ -52,6 +52,30 @@ class DispatchIT extends PostgresIT {
     }
 
     @Test
+    void emptyRoundsAreWorkConservingAndCheapArrivalsCannotStarveAnExpensiveHead() {
+        Workflow expensive = workflow("expensive", work().cost(100));
+        Workflow cheap = workflow("cheap", work());
+        Workflow medium = workflow("medium", work().cost(50));
+        Durque engine = engine(expensive, cheap, medium);
+        engine.configureTenant("mixed", new TenantPolicy(1, 10));
+        engine.configureTenant("double", new TenantPolicy(2, 10));
+        submit(engine, "mixed", expensive, "head");
+        submit(engine, "mixed", cheap, "behind");
+        for (int i = 0; i < 4; i++) {
+            submit(engine, "double", medium, "medium-" + i);
+        }
+
+        // The two queues are funded every 100 and 25 rounds respectively. The first
+        // tenant wins the tie at round 100; its cheap job must wait until round 101.
+        var order = new ArrayList<String>();
+        for (int i = 0; i < 6; i++) {
+            order.add(take(engine).workflow());
+        }
+        assertThat(order)
+                .containsExactly("medium", "medium", "medium", "expensive", "medium", "cheap");
+    }
+
+    @Test
     void competingTenantsShareOnePhysicalTokenAndRefillAtTheConfiguredRate() throws Exception {
         Workflow flow = workflow("metered", work().bucket("meter"));
         Durque left = engine(flow);
