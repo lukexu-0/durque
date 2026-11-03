@@ -1,0 +1,28 @@
+package io.durque.it;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.junit.jupiter.api.DynamicTest.dynamicTest;
+
+import io.durque.RunStatus;
+import io.durque.Step;
+import io.durque.StepResult;
+import io.durque.StepStatus;
+import io.durque.Submission;
+import io.durque.Workflow;
+import io.durque.postgres.Durque;
+import io.durque.postgres.Lease;
+import java.sql.SQLException;
+import java.time.Duration;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.UUID;
+import org.junit.jupiter.api.DynamicTest;
+import org.junit.jupiter.api.TestFactory;
+import org.junit.jupiter.api.parallel.Execution;
+import org.junit.jupiter.api.parallel.ExecutionMode;
+
+@Execution(ExecutionMode.SAME_THREAD)
+class FencingSchedulesIT extends PostgresIT {
+    private static final Duration LEASE = Duration.ofMinutes(5);
+}
