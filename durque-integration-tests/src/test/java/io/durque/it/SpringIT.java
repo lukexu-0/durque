@@ -71,4 +71,15 @@ class SpringIT extends PostgresIT {
                         "spring.datasource.hikari.minimum-idle=1")
                 .withBean(JournalMigration.class, JournalMigration::new);
     }
+
+    @Test
+    void hostWithoutWorkflowsKeepsItsOwnFlywayAndDoesNotStartDurque() {
+        host().run(context ->
+                assertThat(context)
+                        .hasNotFailed()
+                        .hasSingleBean(Flyway.class)
+                        .doesNotHaveBean(Durque.class)
+                        .doesNotHaveBean(DurqueClient.class)
+                        .doesNotHaveBean(Worker.class));
+    }
 }
