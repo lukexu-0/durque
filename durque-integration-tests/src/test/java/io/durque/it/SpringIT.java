@@ -134,4 +134,117 @@ class SpringIT extends PostgresIT {
                     await().atMost(Duration.ofSeconds(5)).until(() -> outages.count() > 0);
                 });
     }
+
+    @Test
+    void managedWorkerMeasuresRealRetriesAndScopesTheOpenTelemetrySpanToTheHandler() {
+        var entered = new CountDownLatch(1);
+        var release = new CountDownLatch(1);
+        var workflow =
+                Workflow.builder("report", 1)
+                        .step(
+                                Step.named(
+                                                "render",
+                                                context -> {
+                                                    if (context.attempt() == 1) {
+                                                        throw new IllegalStateException(
+                                                                "retry once");
+                                                    }
+                                                    entered.countDown();
+                                                    if (!release.await(10, TimeUnit.SECONDS)) {
+                                                        throw new IllegalStateException(
+                                                                "handler not released");
+                                                    }
+                                                    return StepResult.complete(
+                                                            Span.current()
+                                                                    .getSpanContext()
+                                                                    .getSpanId());
+                                                })
+                                        .retry(2, Duration.ZERO))
+                        .build();
+        var exporter = InMemorySpanExporter.create();
+        try (var provider =
+                SdkTracerProvider.builder()
+                        .addSpanProcessor(SimpleSpanProcessor.create(exporter))
+                        .build()) {
+            var tracer =
+                    new OtelTracer(
+                            provider.get("spring-it"),
+                            new OtelCurrentTraceContext(),
+                            new Slf4JEventListener()::onEvent);
+            var observations = ObservationRegistry.create();
+            observations
+                    .observationConfig()
+                    .observationHandler(new DefaultTracingObservationHandler(tracer));
+            host().withBean(Workflow.class, () -> workflow)
+                    .withBean(SimpleMeterRegistry.class, SimpleMeterRegistry::new)
+                    .withBean(ObservationRegistry.class, () -> observations)
+                    .withPropertyValues(
+                            "durque.worker.id=reports",
+                            "durque.worker.min-concurrency=3",
+                            "durque.worker.max-concurrency=3",
+                            "durque.worker.poll-interval=10ms",
+                            "durque.worker.lease=5s",
+                            "durque.worker.target-latency=1s")
+                    .run(context -> {
+                        assertThat(context).hasNotFailed().hasSingleBean(Worker.class);
+                        var engine = context.getBean(Durque.class);
+                        var meters = context.getBean(SimpleMeterRegistry.class);
+                        var client = context.getBean(DurqueClient.class);
+                        UUID id =
+                                client.submit(
+                                        new Submission(
+                                                "private", "report", 1, "private-key", "payload"));
+                        try {
+                            assertThat(entered.await(10, TimeUnit.SECONDS)).isTrue();
+                            assertThat(meters.get("durque.worker.limit").gauge().value())
+                                    .isEqualTo(3);
+                            assertThat(meters.get("durque.worker.active").gauge().value())
+                                    .isEqualTo(1);
+                        } finally {
+                            release.countDown();
+                        }
+                        await().atMost(Duration.ofSeconds(10))
+                                .untilAsserted(() -> {
+                                    assertThat(meters.get("durque.worker.active").gauge().value())
+                                            .isZero();
+                                    assertThat(meters.find("durque.attempts").timers()).hasSize(2);
+                                    assertThat(exporter.getFinishedSpanItems())
+                                            .extracting(SpanData::getName)
+                                            .contains(
+                                                    "durque.submit",
+                                                    "durque.attempt",
+                                                    "durque.attempt");
+                                });
+                        for (var outcome : new String[] {"succeeded", "failed"}) {
+                            var timer =
+                                    meters.get("durque.attempts")
+                                            .tags(
+                                                    "workflow",
+                                                    "report",
+                                                    "step",
+                                                    "render",
+                                                    "outcome",
+                                                    outcome,
+                                                    "speculative",
+                                                    "false",
+                                                    "compensation",
+                                                    "false")
+                                            .timer();
+                            assertThat(timer.count()).isOne();
+                            assertThat(timer.getId().getTags()).hasSize(5);
+                        }
+                        var spanId = engine.find(id).orElseThrow().steps().get("render").output();
+                        assertThat(exporter.getFinishedSpanItems())
+                                .filteredOn(span -> span.getSpanId().equals(spanId))
+                                .singleElement()
+                                .satisfies(span -> {
+                                    assertThat(span.getName()).isEqualTo("durque.attempt");
+                                    assertThat(
+                                                    span.getAttributes()
+                                                            .get(AttributeKey.stringKey("outcome")))
+                                            .isEqualTo("succeeded");
+                                });
+                    });
+        }
+    }
 }
