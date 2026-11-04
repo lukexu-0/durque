@@ -43,6 +43,51 @@ class HistoryIT extends PostgresIT {
         }
     }
 
+    @Test
+    void historyReconstructsPriorStatesAfterRestartAndAFinishedForkDoesNotReplayEffects()
+            throws Exception {
+        var workflow =
+                Workflow.builder("mail", 1)
+                        .step(
+                                Step.named(
+                                        "send",
+                                        context ->
+                                                StepResult.complete("sent to " + context.input())
+                                                        .withEffect(
+                                                                record(context.runId(), "sent"))))
+                        .build();
+        var engine = new Durque(dataSource, List.of(workflow));
+        var id = engine.submit(new Submission("mailer", "mail", 1, "notice", "Avery"));
+        var submitted = engine.find(id).orElseThrow();
+        assertThat(submitted.revision()).isEqualTo(1L);
+        assertThat(submitted.steps().get("send").status()).isEqualTo(StepStatus.READY);
+        var lease = claim(engine);
+        var sending = engine.find(id).orElseThrow();
+        assertThat(sending.steps().get("send").status()).isEqualTo(StepStatus.RUNNING);
+        complete(engine, lease);
+        var finished = engine.find(id).orElseThrow();
+        assertThat(finished.status()).isEqualTo(RunStatus.SUCCEEDED);
+        assertThat(finished.steps().get("send").output()).isEqualTo("sent to Avery");
+
+        var reopened = new Durque(dataSource, List.of(workflow));
+        assertThat(reopened.history(id))
+                .extracting(HistoryEntry::revision)
+                .containsExactly(submitted.revision(), sending.revision(), finished.revision());
+        assertThat(reopened.at(id, submitted.revision())).isEqualTo(submitted);
+        assertThat(reopened.at(id, sending.revision())).isEqualTo(sending);
+        assertThat(reopened.at(id, finished.revision())).isEqualTo(finished);
+        assertThatThrownBy(() -> reopened.at(id, finished.revision() + 1))
+                .isInstanceOf(NoSuchElementException.class);
+
+        var copyId = reopened.fork(id, finished.revision(), "archive");
+        var copy = reopened.find(copyId).orElseThrow();
+        assertThat(copy.status()).isEqualTo(RunStatus.SUCCEEDED);
+        assertThat(copy.steps().get("send").output()).isEqualTo("sent to Avery");
+        assertThat(reopened.claim("postman", LEASE)).isEmpty();
+        assertThat(journal(id)).containsExactly("sent");
+        assertThat(journal(copyId)).isEmpty();
+    }
+
     private static void assertForkRejected(Durque engine, UUID id, RunStatus status) {
         var state = engine.find(id).orElseThrow();
         assertThat(state.status()).isEqualTo(status);
