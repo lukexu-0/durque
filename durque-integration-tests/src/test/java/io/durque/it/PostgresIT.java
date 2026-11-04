@@ -41,4 +41,11 @@ abstract class PostgresIT {
     protected final String password = ADMIN_PASSWORD;
     protected DataSource dataSource;
     private HikariDataSource pool;
+
+    private static void admin(String sql) throws SQLException {
+        try (var connection = DriverManager.getConnection(ADMIN_URL, ADMIN_USER, ADMIN_PASSWORD);
+                var statement = connection.createStatement()) {
+            statement.execute(sql);
+        }
+    }
 }
