@@ -82,4 +82,27 @@ class SpringIT extends PostgresIT {
                         .doesNotHaveBean(DurqueClient.class)
                         .doesNotHaveBean(Worker.class));
     }
+
+    @Test
+    void doesNotSilentlySubmitOutsideATransactionOnAnotherDataSource() {
+        var workflow =
+                Workflow.builder("audit", 1)
+                        .step(Step.named("write", context -> StepResult.complete(context.input())))
+                        .build();
+        host().withBean(Workflow.class, () -> workflow)
+                .withPropertyValues("durque.worker.enabled=false")
+                .run(context -> {
+                    var client = context.getBean(DurqueClient.class);
+                    var transactions =
+                            new TransactionTemplate(new DataSourceTransactionManager(dataSource));
+                    transactions.executeWithoutResult(status ->
+                            assertThatThrownBy(() ->
+                                            client.submit(
+                                                    new Submission(
+                                                            "billing", "audit", 1, "event",
+                                                            "data")))
+                                    .isInstanceOf(IllegalStateException.class)
+                                    .hasMessageContaining("DataSource"));
+                });
+    }
 }
