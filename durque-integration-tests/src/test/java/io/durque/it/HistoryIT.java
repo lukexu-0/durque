@@ -69,4 +69,20 @@ class HistoryIT extends PostgresIT {
             }
         };
     }
+
+    private List<String> journal(UUID id) throws SQLException {
+        try (var connection = dataSource.getConnection();
+                var query =
+                        connection.prepareStatement(
+                                "select entry from public.journal where run_id = ? order by seq")) {
+            query.setObject(1, id);
+            try (var rows = query.executeQuery()) {
+                var entries = new ArrayList<String>();
+                while (rows.next()) {
+                    entries.add(rows.getString(1));
+                }
+                return entries;
+            }
+        }
+    }
 }
