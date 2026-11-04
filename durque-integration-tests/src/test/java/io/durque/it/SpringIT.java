@@ -105,4 +105,33 @@ class SpringIT extends PostgresIT {
                                     .hasMessageContaining("DataSource"));
                 });
     }
+
+    @Test
+    void workerFollowsContextLifecycleAndCountsDatabaseOutages() {
+        var workflow =
+                Workflow.builder("invoice", 1)
+                        .step(Step.named("send", context -> StepResult.complete("sent")))
+                        .build();
+        host().withBean(Workflow.class, () -> workflow)
+                .withBean(SimpleMeterRegistry.class, SimpleMeterRegistry::new)
+                .withPropertyValues("durque.worker.poll-interval=25ms")
+                .run(context -> {
+                    var engine = context.getBean(Durque.class);
+                    var meters = context.getBean(SimpleMeterRegistry.class);
+                    context.stop();
+                    assertThat(meters.get("durque.worker.limit").gauge().value()).isZero();
+                    var id =
+                            engine.submit(
+                                    new Submission("shipping", "invoice", 1, "invoice", "data"));
+                    context.start();
+                    await().atMost(Duration.ofSeconds(10))
+                            .until(() ->
+                                    engine.find(id).orElseThrow().status() == RunStatus.SUCCEEDED);
+
+                    var outages = meters.get("durque.unavailable").counter();
+                    assertThat(outages.count()).isZero();
+                    context.getBean(HikariDataSource.class).close();
+                    await().atMost(Duration.ofSeconds(5)).until(() -> outages.count() > 0);
+                });
+    }
 }
