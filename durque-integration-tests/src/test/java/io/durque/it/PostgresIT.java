@@ -1,0 +1,44 @@
+package io.durque.it;
+
+import com.zaxxer.hikari.HikariConfig;
+import com.zaxxer.hikari.HikariDataSource;
+import java.sql.DriverManager;
+import java.sql.SQLException;
+import java.util.UUID;
+import javax.sql.DataSource;
+import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.TestInstance;
+import org.testcontainers.postgresql.PostgreSQLContainer;
+
+/** Each class owns one disposable database, even when sharing an external PostgreSQL server. */
+@TestInstance(TestInstance.Lifecycle.PER_CLASS)
+abstract class PostgresIT {
+    protected static final String ADMIN_URL;
+    private static final String ADMIN_USER;
+    private static final String ADMIN_PASSWORD;
+
+    static {
+        String url = System.getenv("DURQUE_TEST_URL");
+        if (url != null) {
+            ADMIN_URL = url;
+            ADMIN_USER = System.getenv().getOrDefault("DURQUE_TEST_USER", "postgres");
+            ADMIN_PASSWORD = System.getenv().getOrDefault("DURQUE_TEST_PASSWORD", "");
+        } else {
+            var postgres = new PostgreSQLContainer("postgres:18-alpine");
+            postgres.start();
+            Runtime.getRuntime().addShutdownHook(new Thread(postgres::stop));
+            ADMIN_URL = postgres.getJdbcUrl();
+            ADMIN_USER = postgres.getUsername();
+            ADMIN_PASSWORD = postgres.getPassword();
+        }
+    }
+
+    private final String database = "durque_test_" + UUID.randomUUID().toString().replace("-", "");
+    protected final String jdbcUrl =
+            ADMIN_URL.substring(0, ADMIN_URL.lastIndexOf('/') + 1) + database;
+    protected final String username = ADMIN_USER;
+    protected final String password = ADMIN_PASSWORD;
+    protected DataSource dataSource;
+    private HikariDataSource pool;
+}
