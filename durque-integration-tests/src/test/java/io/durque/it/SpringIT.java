@@ -247,4 +247,55 @@ class SpringIT extends PostgresIT {
                     });
         }
     }
+
+    @Test
+    void hostTransactionCommitsOrRollsBackBusinessDataAndSubmissionTogether() {
+        var workflow =
+                Workflow.builder("journal", 1)
+                        .step(
+                                Step.named(
+                                        "publish", context -> StepResult.complete(context.input())))
+                        .build();
+        host().withBean(Workflow.class, () -> workflow)
+                .withPropertyValues("durque.worker.enabled=false")
+                .run(context -> {
+                    assertThat(context).hasNotFailed().doesNotHaveBean(Worker.class);
+                    var hostMigrations = context.getBean(Flyway.class).info();
+                    assertThat(hostMigrations.applied()).hasSize(1);
+                    assertThat(hostMigrations.current().getDescription()).isEqualTo("Journal");
+                    var jdbc = context.getBean(JdbcTemplate.class);
+                    var transactions =
+                            new TransactionTemplate(
+                                    context.getBean(PlatformTransactionManager.class));
+                    var client = context.getBean(DurqueClient.class);
+                    var engine = context.getBean(Durque.class);
+
+                    UUID aborted =
+                            transactions.execute(status -> {
+                                jdbc.update("insert into journal values ('abort')");
+                                UUID id =
+                                        client.submit(
+                                                new Submission(
+                                                        "books", "journal", 1, "abort", "first"));
+                                status.setRollbackOnly();
+                                return id;
+                            });
+                    assertThat(engine.find(aborted)).isEmpty();
+
+                    UUID committed =
+                            transactions.execute(status -> {
+                                jdbc.update("insert into journal values ('keep')");
+                                UUID id =
+                                        client.submit(
+                                                new Submission(
+                                                        "books", "journal", 1, "keep", "second"));
+                                // A different physical connection must not see the submission yet.
+                                assertThat(engine.find(id)).isEmpty();
+                                return id;
+                            });
+                    assertThat(jdbc.queryForList("select entry from journal", String.class))
+                            .containsExactly("keep");
+                    assertThat(engine.find(committed).orElseThrow().input()).isEqualTo("second");
+                });
+    }
 }
