@@ -56,6 +56,16 @@ class WorkerIT extends PostgresIT {
                 outcomes.add(started.get() + ":" + outcome);
             }
         }
+
+        @Override
+        public void concurrency(int limit, int active) {
+            this.active = active;
+        }
+
+        @Override
+        public void unavailable(Throwable failure) {
+            unavailable.countDown();
+        }
     }
 
     private static final class GatedAction implements Action {
