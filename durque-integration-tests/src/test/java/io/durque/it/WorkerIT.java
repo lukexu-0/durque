@@ -38,6 +38,11 @@ class WorkerIT extends PostgresIT {
         private final ConcurrentLinkedQueue<String> outcomes = new ConcurrentLinkedQueue<>();
         private final CountDownLatch unavailable = new CountDownLatch(1);
         private volatile int active;
+
+        @Override
+        public void starting(String name, String step, boolean speculative, boolean compensation) {
+            started.set(name + "." + step);
+        }
     }
 
     private static final class GatedAction implements Action {
