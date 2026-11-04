@@ -57,4 +57,16 @@ class HistoryIT extends PostgresIT {
     private static void complete(Durque engine, Lease lease) throws Exception {
         assertThat(engine.complete(lease, engine.invoke(lease))).isTrue();
     }
+
+    private static SqlEffect record(UUID id, String entry) {
+        return connection -> {
+            try (var insert =
+                    connection.prepareStatement(
+                            "insert into public.journal (run_id, entry) values (?, ?)")) {
+                insert.setObject(1, id);
+                insert.setString(2, entry);
+                insert.executeUpdate();
+            }
+        };
+    }
 }
