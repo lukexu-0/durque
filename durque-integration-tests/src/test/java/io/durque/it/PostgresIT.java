@@ -56,6 +56,14 @@ abstract class PostgresIT {
         dataSource = pool;
     }
 
+    @AfterAll
+    final void dropTestDatabase() throws SQLException {
+        if (pool != null) {
+            pool.close();
+        }
+        admin("DROP DATABASE IF EXISTS " + database + " WITH (FORCE)");
+    }
+
     private static void admin(String sql) throws SQLException {
         try (var connection = DriverManager.getConnection(ADMIN_URL, ADMIN_USER, ADMIN_PASSWORD);
                 var statement = connection.createStatement()) {
