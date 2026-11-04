@@ -173,6 +173,62 @@ class HistoryIT extends PostgresIT {
         assertThat(engine.fork(id, selected.revision(), "branch")).isEqualTo(forkId);
     }
 
+    @ParameterizedTest
+    @EnumSource(
+            value = RunStatus.class,
+            names = {"COMPENSATED", "COMPENSATION_FAILED"})
+    void onlyTheOwnerCanUndoInheritedWorkAndFailurePathsCannotBeForked(RunStatus outcome)
+            throws Exception {
+        var name = "reservation-" + outcome;
+        var workflow =
+                Workflow.builder(name, 1)
+                        .step(
+                                Step.named(
+                                                "hold",
+                                                context ->
+                                                        StepResult.complete("held")
+                                                                .withEffect(
+                                                                        record(
+                                                                                context.runId(),
+                                                                                "held")))
+                                        .compensate(context ->
+                                                StepResult.complete("released")
+                                                        .withEffect(
+                                                                record(
+                                                                        context.runId(),
+                                                                        "released")))
+                                        .retry(1, Duration.ZERO))
+                        .step(
+                                Step.named("charge", context -> StepResult.complete("paid"))
+                                        .after("hold")
+                                        .retry(1, Duration.ZERO))
+                        .build();
+        var engine = new Durque(dataSource, List.of(workflow));
+        var id = engine.submit(new Submission(name, name, 1, "original", "seat-7"));
+        complete(engine, claim(engine));
+        var charge = claim(engine);
+        var forkId = engine.fork(id, engine.find(id).orElseThrow().revision(), "alternative");
+        var alternative = claim(engine);
+        assertThat(alternative.runId()).isEqualTo(forkId);
+        assertThat(engine.fail(alternative, new IllegalStateException("declined"))).isTrue();
+        assertForkRejected(engine, forkId, RunStatus.FAILED);
+        assertThat(journal(forkId)).isEmpty();
+
+        assertThat(engine.fail(charge, new IllegalStateException("declined"))).isTrue();
+        assertForkRejected(engine, id, RunStatus.COMPENSATING);
+        var undo = claim(engine);
+        assertThat(undo.runId()).isEqualTo(id);
+        assertThat(undo.compensating()).isTrue();
+        if (outcome == RunStatus.COMPENSATED) {
+            complete(engine, undo);
+            assertThat(journal(id)).containsExactly("held", "released");
+        } else {
+            assertThat(engine.fail(undo, new IllegalStateException("release rejected"))).isTrue();
+            assertThat(journal(id)).containsExactly("held");
+        }
+        assertForkRejected(engine, id, outcome);
+    }
+
     private static void assertForkRejected(Durque engine, UUID id, RunStatus status) {
         var state = engine.find(id).orElseThrow();
         assertThat(state.status()).isEqualTo(status);
