@@ -49,4 +49,12 @@ class HistoryIT extends PostgresIT {
         assertThatThrownBy(() -> engine.fork(id, state.revision(), "after-" + status))
                 .isInstanceOf(IllegalArgumentException.class);
     }
+
+    private static Lease claim(Durque engine) {
+        return engine.claim("history-worker", LEASE).orElseThrow();
+    }
+
+    private static void complete(Durque engine, Lease lease) throws Exception {
+        assertThat(engine.complete(lease, engine.invoke(lease))).isTrue();
+    }
 }
