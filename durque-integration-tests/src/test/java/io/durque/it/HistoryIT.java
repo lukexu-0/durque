@@ -42,4 +42,11 @@ class HistoryIT extends PostgresIT {
                     """);
         }
     }
+
+    private static void assertForkRejected(Durque engine, UUID id, RunStatus status) {
+        var state = engine.find(id).orElseThrow();
+        assertThat(state.status()).isEqualTo(status);
+        assertThatThrownBy(() -> engine.fork(id, state.revision(), "after-" + status))
+                .isInstanceOf(IllegalArgumentException.class);
+    }
 }
