@@ -42,6 +42,20 @@ abstract class PostgresIT {
     protected DataSource dataSource;
     private HikariDataSource pool;
 
+    @BeforeAll
+    final void createTestDatabase() throws SQLException {
+        admin("CREATE DATABASE " + database);
+        var config = new HikariConfig();
+        config.setJdbcUrl(jdbcUrl);
+        config.setUsername(username);
+        config.setPassword(password);
+        config.setMaximumPoolSize(16);
+        config.setMinimumIdle(1);
+        config.setConnectionTimeout(5000);
+        pool = new HikariDataSource(config);
+        dataSource = pool;
+    }
+
     private static void admin(String sql) throws SQLException {
         try (var connection = DriverManager.getConnection(ADMIN_URL, ADMIN_USER, ADMIN_PASSWORD);
                 var statement = connection.createStatement()) {
