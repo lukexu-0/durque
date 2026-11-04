@@ -1,0 +1,48 @@
+package io.durque.it;
+
+import static java.util.concurrent.TimeUnit.SECONDS;
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.awaitility.Awaitility.await;
+
+import io.durque.Action;
+import io.durque.RunStatus;
+import io.durque.Step;
+import io.durque.StepContext;
+import io.durque.StepResult;
+import io.durque.StepStatus;
+import io.durque.StepView;
+import io.durque.Submission;
+import io.durque.Worker;
+import io.durque.WorkerConfig;
+import io.durque.WorkerObserver;
+import io.durque.Workflow;
+import io.durque.postgres.Durque;
+import java.io.IOException;
+import java.time.Duration;
+import java.util.List;
+import java.util.Optional;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ConcurrentLinkedQueue;
+import java.util.concurrent.CountDownLatch;
+import org.junit.jupiter.api.Test;
+import org.postgresql.ds.PGSimpleDataSource;
+
+class WorkerIT extends PostgresIT {
+    private static WorkerConfig config(String id, int min, int max) {
+        return new WorkerConfig(
+                id, min, max, Duration.ofSeconds(3), Duration.ofMillis(50), Duration.ofSeconds(30));
+    }
+
+    private static final class Signals implements WorkerObserver {
+        private final ThreadLocal<String> started = new ThreadLocal<>();
+        private final ConcurrentLinkedQueue<String> outcomes = new ConcurrentLinkedQueue<>();
+        private final CountDownLatch unavailable = new CountDownLatch(1);
+        private volatile int active;
+    }
+
+    private static final class GatedAction implements Action {
+        private final CountDownLatch entered;
+        private final CountDownLatch release = new CountDownLatch(1);
+        private final CountDownLatch interrupted = new CountDownLatch(1);
+    }
+}
