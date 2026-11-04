@@ -60,4 +60,15 @@ class SpringIT extends PostgresIT {
             }
         }
     }
+
+    private ApplicationContextRunner host() {
+        return new ApplicationContextRunner()
+                .withUserConfiguration(HostApplication.class)
+                .withPropertyValues(
+                        "spring.datasource.url=" + jdbcUrl,
+                        "spring.datasource.username=" + username,
+                        "spring.datasource.password=" + password,
+                        "spring.datasource.hikari.minimum-idle=1")
+                .withBean(JournalMigration.class, JournalMigration::new);
+    }
 }
