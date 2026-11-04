@@ -43,6 +43,19 @@ class WorkerIT extends PostgresIT {
         public void starting(String name, String step, boolean speculative, boolean compensation) {
             started.set(name + "." + step);
         }
+
+        @Override
+        public void attempt(
+                String name,
+                String step,
+                boolean speculative,
+                boolean compensation,
+                Duration elapsed,
+                String outcome) {
+            if (Thread.currentThread().isVirtual() && (name + "." + step).equals(started.get())) {
+                outcomes.add(started.get() + ":" + outcome);
+            }
+        }
     }
 
     private static final class GatedAction implements Action {
