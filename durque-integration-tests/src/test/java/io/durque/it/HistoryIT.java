@@ -88,6 +88,91 @@ class HistoryIT extends PostgresIT {
         assertThat(journal(copyId)).isEmpty();
     }
 
+    @Test
+    void branchResumesTheSelectedCheckpointWithoutSharingTheLiveLeaseOrBusinessWrites()
+            throws Exception {
+        var workflow =
+                Workflow.builder("report", 1)
+                        .step(
+                                Step.named(
+                                        "authorize",
+                                        context ->
+                                                StepResult.routed(
+                                                                "allow", "grant-" + context.input())
+                                                        .withEffect(
+                                                                record(
+                                                                        context.runId(),
+                                                                        "authorized"))))
+                        .step(
+                                Step.named("deny", context -> StepResult.complete("denied"))
+                                        .when("authorize", "deny"))
+                        .step(
+                                Step.named(
+                                                "publish",
+                                                context -> {
+                                                    var output =
+                                                            context.outputs().get("authorize")
+                                                                    + ":"
+                                                                    + context.checkpoint();
+                                                    return StepResult.complete(output)
+                                                            .withEffect(
+                                                                    record(
+                                                                            context.runId(),
+                                                                            output));
+                                                })
+                                        .when("authorize", "allow"))
+                        .build();
+        var engine = new Durque(dataSource, List.of(workflow));
+        var id = engine.submit(new Submission("reports", "report", 1, "original", "Q1"));
+        complete(engine, claim(engine));
+        var source = claim(engine);
+        engine.checkpoint(source, "page-1", record(id, "page-1"));
+        var selected = engine.find(id).orElseThrow();
+        assertThat(selected.steps().get("publish").status()).isEqualTo(StepStatus.RUNNING);
+        assertThat(selected.steps().get("publish").checkpoint()).isEqualTo("page-1");
+        engine.checkpoint(source, "page-2", record(id, "page-2"));
+        var live = engine.find(id).orElseThrow();
+
+        var forkId = engine.fork(id, selected.revision(), "branch");
+        assertThat(forkId).isNotEqualTo(id);
+        assertThat(engine.fork(id, selected.revision(), "branch")).isEqualTo(forkId);
+        assertThatThrownBy(() -> engine.fork(id, live.revision(), "branch"))
+                .isInstanceOf(IdempotencyConflictException.class);
+        assertThatThrownBy(
+                        () -> engine.submit(new Submission("reports", "report", 1, "branch", "Q1")))
+                .isInstanceOf(IdempotencyConflictException.class);
+        var fork = engine.find(forkId).orElseThrow();
+        assertThat(fork.parentId()).isEqualTo(id);
+        assertThat(fork.parentRevision()).isEqualTo(selected.revision());
+        assertThat(fork.input()).isEqualTo("Q1");
+        assertThat(fork.key()).isEqualTo("branch");
+        assertThat(fork.steps().get("authorize").status()).isEqualTo(StepStatus.SUCCEEDED);
+        assertThat(fork.steps().get("authorize").output()).isEqualTo("grant-Q1");
+        assertThat(fork.steps().get("authorize").route()).isEqualTo("allow");
+        assertThat(fork.steps().get("deny").status()).isEqualTo(StepStatus.SKIPPED);
+        var pending = fork.steps().get("publish");
+        assertThat(pending.status()).isEqualTo(StepStatus.READY);
+        assertThat(pending.attempt()).isZero();
+        assertThat(pending.checkpoint()).isEqualTo("page-1");
+        assertThat(journal(forkId)).isEmpty();
+
+        var branch = claim(engine);
+        assertThat(branch.runId()).isEqualTo(forkId);
+        assertThat(branch.attempt()).isEqualTo(1);
+        assertThat(branch.fence()).isNotEqualTo(source.fence());
+        complete(engine, branch);
+        assertThat(engine.find(id)).contains(live);
+        complete(engine, source);
+        assertThat(engine.find(id).orElseThrow().status()).isEqualTo(RunStatus.SUCCEEDED);
+        assertThat(engine.find(forkId).orElseThrow().status()).isEqualTo(RunStatus.SUCCEEDED);
+        assertThat(journal(id))
+                .containsExactly("authorized", "page-1", "page-2", "grant-Q1:page-2");
+        assertThat(journal(forkId)).containsExactly("grant-Q1:page-1");
+        assertThat(engine.at(id, selected.revision())).isEqualTo(selected);
+        assertThat(engine.at(forkId, fork.revision())).isEqualTo(fork);
+        assertThat(engine.fork(id, selected.revision(), "branch")).isEqualTo(forkId);
+    }
+
     private static void assertForkRejected(Durque engine, UUID id, RunStatus status) {
         var state = engine.find(id).orElseThrow();
         assertThat(state.status()).isEqualTo(status);
