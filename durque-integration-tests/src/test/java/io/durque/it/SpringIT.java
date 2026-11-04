@@ -48,5 +48,16 @@ class SpringIT extends PostgresIT {
     static class HostApplication {}
 
     static final class JournalMigration extends BaseJavaMigration {
+        @Override
+        protected void init() {
+            extractVersionAndDescription("V1__Journal", "V", false);
+        }
+
+        @Override
+        public void migrate(Context context) throws SQLException {
+            try (var statement = context.getConnection().createStatement()) {
+                statement.execute("create table journal (entry text primary key)");
+            }
+        }
     }
 }
