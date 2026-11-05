@@ -52,6 +52,38 @@ class WorkflowIT extends PostgresIT {
                 .build();
     }
 
+    @Test
+    void rollingDeploymentPinsExistingRunsAndResolvesLatestOnlyOnFirstSubmission()
+            throws Exception {
+        var v1 = report(1, "legacy");
+        var v2 = report(2, "current");
+        var old = new Durque(dataSource, List.of(v1));
+        var request = new Submission("office", "report", 0, "original", "Q1");
+        var original = old.submit(request);
+        executeNext(old);
+
+        var rolling = new Durque(dataSource, List.of(v2, v1));
+        var upgraded = new Durque(dataSource, List.of(v2));
+        assertThat(rolling.submit(request)).isEqualTo(original);
+        assertThat(upgraded.claim("new", LEASE)).isEmpty();
+        var latest = rolling.submit(new Submission("office", "report", 0, "latest", "Q2"));
+        executeNext(upgraded);
+        executeNext(upgraded);
+        assertThat(view(rolling, latest).version()).isEqualTo(2);
+        assertThat(view(rolling, latest).steps().get("send").output()).isEqualTo("current:Q2");
+        executeNext(old);
+        assertThat(view(rolling, original).version()).isEqualTo(1);
+        assertThat(view(rolling, original).steps().get("send").output()).isEqualTo("legacy:Q1");
+
+        var pinned = rolling.submit(new Submission("office", "report", 1, "pinned", "Q3"));
+        executeNext(rolling);
+        executeNext(rolling);
+        assertThat(view(rolling, pinned).steps().get("send").output()).isEqualTo("legacy:Q3");
+        assertThatThrownBy(() ->
+                        rolling.submit(new Submission("office", "report", 3, "missing", "Q4")))
+                .isInstanceOf(NoSuchElementException.class);
+    }
+
     private static Workflow report(int version, String format) {
         return Workflow.builder("report", version)
                 .step(Step.named("render", ctx -> StepResult.complete(ctx.input())))
