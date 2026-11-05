@@ -133,6 +133,10 @@ class WorkflowIT extends PostgresIT {
                         "workflow-it", 2, 2, LEASE, Duration.ofMillis(10), Duration.ofSeconds(1)));
     }
 
+    private static RunView terminal(Durque engine, UUID id) {
+        return await().until(() -> view(engine, id), run -> run.status().terminal());
+    }
+
     private static RunView view(Durque engine, UUID id) {
         return engine.find(id).orElseThrow();
     }
