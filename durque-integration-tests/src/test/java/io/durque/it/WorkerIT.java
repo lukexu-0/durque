@@ -158,4 +158,62 @@ class WorkerIT extends PostgresIT {
         assertThat(steps.get("first").output()).isEqualTo("done");
         assertThat(steps.get("next").status()).isEqualTo(StepStatus.READY);
     }
+
+    @Test
+    void renewsThroughoutGracefulShutdownWithoutClaimingTheNextStep() throws Exception {
+        var action = new GatedAction(1);
+        var workflow =
+                Workflow.builder("drain", 1)
+                        .step(Step.named("long", action))
+                        .step(
+                                Step.named("next", context -> StepResult.complete("next"))
+                                        .after("long"))
+                        .build();
+        var engine = new Durque(dataSource, List.of(workflow));
+        var id = engine.submit(new Submission("drain", "drain", 1, "request", ""));
+        var lease = Duration.ofMillis(900);
+        var worker =
+                engine.start(
+                        new WorkerConfig(
+                                "drain",
+                                1,
+                                1,
+                                lease,
+                                Duration.ofMillis(100),
+                                Duration.ofSeconds(5)));
+        try {
+            assertThat(action.entered.await(10, SECONDS)).isTrue();
+            var firstExpiry = engine.nextDeadline().orElseThrow();
+            var renewed =
+                    CompletableFuture.runAsync(
+                            () -> {
+                                try {
+                                    // Waiting for a new DB deadline proves renewal beyond the
+                                    // original lease without sleeping.
+                                    await().atMost(10, SECONDS)
+                                            .until(() ->
+                                                    engine.nextDeadline()
+                                                            .filter(deadline ->
+                                                                    deadline.isAfter(
+                                                                            firstExpiry.plus(
+                                                                                    lease)))
+                                                            .isPresent());
+                                    assertThat(engine.reconcile(1)).isZero();
+                                } finally {
+                                    action.release.countDown();
+                                }
+                            },
+                            Thread::startVirtualThread);
+            worker.close();
+            renewed.get(10, SECONDS);
+            assertThat(worker.active()).isZero();
+            var steps = engine.find(id).orElseThrow().steps();
+            assertThat(steps.get("long").status()).isEqualTo(StepStatus.SUCCEEDED);
+            assertThat(steps.get("long").attempt()).isOne();
+            assertThat(steps.get("next").status()).isEqualTo(StepStatus.READY);
+        } finally {
+            action.release.countDown();
+            worker.close();
+        }
+    }
 }
