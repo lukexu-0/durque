@@ -268,4 +268,34 @@ class WorkerIT extends PostgresIT {
                 .containsExactly(
                         "delayed.send:failed", "delayed.send:failed", "delayed.send:succeeded");
     }
+
+    @Test
+    void revokedActionIsInterruptedAndReportedLostRatherThanFailed() throws Exception {
+        var action = new GatedAction(1);
+        var workflow =
+                Workflow.builder("revoked", 1)
+                        .step(Step.named("slow", action).speculateAfter(Duration.ofMillis(100)))
+                        .build();
+        var engine = new Durque(dataSource, List.of(workflow));
+        var id = engine.submit(new Submission("revoked", "revoked", 1, "request", ""));
+        var observer = new Signals();
+        try (Worker _ = engine.start(config("primary", 1, 1), observer)) {
+            try {
+                assertThat(action.entered.await(10, SECONDS)).isTrue();
+                var hedge =
+                        await().atMost(10, SECONDS)
+                                .until(
+                                        () -> engine.claim("hedge", Duration.ofSeconds(10)),
+                                        Optional::isPresent)
+                                .orElseThrow();
+                assertThat(hedge.speculative()).isTrue();
+                assertThat(engine.complete(hedge, StepResult.complete("winner"))).isTrue();
+                assertThat(action.interrupted.await(10, SECONDS)).isTrue();
+            } finally {
+                action.release.countDown();
+            }
+        }
+        assertThat(observer.outcomes).containsExactly("revoked.slow:lost");
+        assertThat(engine.find(id).orElseThrow().steps().get("slow").output()).isEqualTo("winner");
+    }
 }
