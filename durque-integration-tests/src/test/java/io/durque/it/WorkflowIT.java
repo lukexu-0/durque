@@ -64,4 +64,9 @@ class WorkflowIT extends PostgresIT {
                                 .after("render"))
                 .build();
     }
+
+    private static void executeNext(Durque engine) throws Exception {
+        Lease claim = engine.claim("executor", LEASE).orElseThrow();
+        assertThat(engine.complete(claim, engine.invoke(claim))).isTrue();
+    }
 }
