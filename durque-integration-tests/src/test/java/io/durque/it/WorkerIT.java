@@ -129,4 +129,33 @@ class WorkerIT extends PostgresIT {
                 .containsExactlyInAnyOrder(
                         "parallel.a:succeeded", "parallel.b:succeeded", "parallel.c:succeeded");
     }
+
+    @Test
+    void anActionCanRequestShutdownWithoutWaitingForItself() throws Exception {
+        var owner = new CompletableFuture<Worker>();
+        var returned = new CountDownLatch(1);
+        var workflow =
+                Workflow.builder("stop", 1)
+                        .step(
+                                Step.named(
+                                        "first",
+                                        context -> {
+                                            owner.join().close();
+                                            returned.countDown();
+                                            return StepResult.complete("done");
+                                        }))
+                        .step(
+                                Step.named("next", context -> StepResult.complete("next"))
+                                        .after("first"))
+                        .build();
+        var engine = new Durque(dataSource, List.of(workflow));
+        var id = engine.submit(new Submission("stop", "stop", 1, "request", ""));
+        var worker = engine.start(config("stop", 1, 1));
+        owner.complete(worker);
+        assertThat(returned.await(10, SECONDS)).isTrue();
+        worker.close();
+        var steps = engine.find(id).orElseThrow().steps();
+        assertThat(steps.get("first").output()).isEqualTo("done");
+        assertThat(steps.get("next").status()).isEqualTo(StepStatus.READY);
+    }
 }
