@@ -216,4 +216,56 @@ class WorkerIT extends PostgresIT {
             worker.close();
         }
     }
+
+    @Test
+    void durableDeadlinesWakeDelayedActionsAndRetryBothHandlerAndEffectFailuresBeforeTheNextPoll() {
+        var workflow =
+                Workflow.builder("delayed", 1)
+                        .step(
+                                Step.named(
+                                                "send",
+                                                context -> {
+                                                    if (context.attempt() == 1) {
+                                                        throw new IOException(
+                                                                "temporary upstream failure");
+                                                    }
+                                                    if (context.attempt() == 2) {
+                                                        return StepResult.complete("rejected")
+                                                                .withEffect(connection -> {
+                                                                    try (var statement =
+                                                                            connection
+                                                                                    .createStatement()) {
+                                                                        statement.execute(
+                                                                                "SELECT 1 / 0");
+                                                                    }
+                                                                });
+                                                    }
+                                                    return StepResult.complete("delivered");
+                                                })
+                                        .delay(Duration.ofMillis(300))
+                                        .retry(3, Duration.ofMillis(200)))
+                        .build();
+        var engine = new Durque(dataSource, List.of(workflow));
+        var id = engine.submit(new Submission("delayed", "delayed", 1, "request", ""));
+        var due = engine.find(id).orElseThrow().steps().get("send").dueAt();
+        var observer = new Signals();
+        var config =
+                new WorkerConfig(
+                        "delayed",
+                        1,
+                        1,
+                        Duration.ofSeconds(5),
+                        Duration.ofSeconds(30),
+                        Duration.ofSeconds(1));
+        try (Worker _ = engine.start(config, observer)) {
+            await().atMost(10, SECONDS)
+                    .until(() -> engine.find(id).orElseThrow().status() == RunStatus.SUCCEEDED);
+        }
+        assertThat(engine.history(id).get(1).at()).isAfterOrEqualTo(due);
+        assertThat(engine.find(id).orElseThrow().steps().get("send").output())
+                .isEqualTo("delivered");
+        assertThat(observer.outcomes)
+                .containsExactly(
+                        "delayed.send:failed", "delayed.send:failed", "delayed.send:succeeded");
+    }
 }
