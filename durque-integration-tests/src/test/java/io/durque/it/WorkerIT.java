@@ -91,4 +91,42 @@ class WorkerIT extends PostgresIT {
             return StepResult.complete(context.step());
         }
     }
+
+    @Test
+    void runsOnlyAdmittedActionsInParallelAndPairsObserverCallbacksOnTheirVirtualThreads()
+            throws Exception {
+        var action = new GatedAction(2);
+        var workflow =
+                Workflow.builder("parallel", 1)
+                        .step(Step.named("a", action))
+                        .step(Step.named("b", action))
+                        .step(Step.named("c", action))
+                        .build();
+        var engine = new Durque(dataSource, List.of(workflow));
+        var id = engine.submit(new Submission("parallel", "parallel", 1, "key", ""));
+        var observer = new Signals();
+        try (Worker worker = engine.start(config("parallel", 2, 3), observer)) {
+            try {
+                assertThat(action.entered.await(10, SECONDS)).isTrue();
+                assertThat(worker.active()).isEqualTo(2);
+                await().atMost(10, SECONDS).until(() -> observer.active == 2);
+                assertThat(engine.find(id).orElseThrow().steps().values())
+                        .extracting(StepView::status)
+                        .containsExactlyInAnyOrder(
+                                StepStatus.RUNNING, StepStatus.RUNNING, StepStatus.READY);
+            } finally {
+                action.release.countDown();
+            }
+            await().atMost(10, SECONDS)
+                    .until(() -> engine.find(id).orElseThrow().status() == RunStatus.SUCCEEDED);
+            await().atMost(10, SECONDS).until(() -> worker.active() == 0);
+            assertThat(worker.limit()).isEqualTo(3);
+            worker.healthy(false);
+            assertThat(worker.limit()).isEqualTo(2);
+        }
+        assertThat(observer.active).isZero();
+        assertThat(observer.outcomes)
+                .containsExactlyInAnyOrder(
+                        "parallel.a:succeeded", "parallel.b:succeeded", "parallel.c:succeeded");
+    }
 }
