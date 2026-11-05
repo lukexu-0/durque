@@ -97,6 +97,31 @@ class WorkflowIT extends PostgresIT {
                 .build();
     }
 
+    @Test
+    void aConflictingRevisionCannotClaimOrPublishUnderAnExistingVersion() throws Exception {
+        var original =
+                Workflow.builder("invoice", 1)
+                        .revision("usd")
+                        .step(Step.named("total", ctx -> StepResult.complete("USD")))
+                        .build();
+        var incompatible =
+                Workflow.builder("invoice", 1)
+                        .revision("eur")
+                        .step(Step.named("total", ctx -> StepResult.complete("EUR")))
+                        .build();
+        assertThatThrownBy(() -> new Durque(dataSource, List.of(original, incompatible)))
+                .isInstanceOf(IllegalArgumentException.class);
+        var owner = new Durque(dataSource, List.of(original));
+        var id = owner.submit(new Submission("accounts", "invoice", 1, "bill", "10"));
+        var other = new Durque(dataSource, List.of(incompatible));
+        assertThat(other.claim("incompatible", LEASE)).isEmpty();
+        assertThatThrownBy(() ->
+                        other.submit(new Submission("accounts", "invoice", 1, "another", "20")))
+                .isInstanceOf(IllegalArgumentException.class);
+        executeNext(owner);
+        assertThat(view(owner, id).steps().get("total").output()).isEqualTo("USD");
+    }
+
     private static void executeNext(Durque engine) throws Exception {
         Lease claim = engine.claim("executor", LEASE).orElseThrow();
         assertThat(engine.complete(claim, engine.invoke(claim))).isTrue();
