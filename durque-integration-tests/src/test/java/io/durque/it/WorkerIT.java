@@ -353,4 +353,40 @@ class WorkerIT extends PostgresIT {
                     .isEqualTo("sent on 2");
         }
     }
+
+    @Test
+    void commitErrorsDoNotCauseAnUnfoundedFailureTransition() throws Exception {
+        var workflow =
+                Workflow.builder("commit", 1)
+                        .step(
+                                Step.named(
+                                                "write",
+                                                context ->
+                                                        StepResult.complete("ok")
+                                                                .withEffect(connection -> {
+                                                                    // Both statements succeed.
+                                                                    // PostgreSQL discovers the
+                                                                    // violation only during COMMIT.
+                                                                    try (var statement =
+                                                                            connection
+                                                                                    .createStatement()) {
+                                                                        statement.execute(
+                                                                                "CREATE TEMP TABLE pending (id int UNIQUE DEFERRABLE INITIALLY DEFERRED) ON COMMIT DROP");
+                                                                        statement.execute(
+                                                                                "INSERT INTO pending VALUES (1), (1)");
+                                                                    }
+                                                                }))
+                                        .retry(1, Duration.ZERO))
+                        .build();
+        var engine = new Durque(dataSource, List.of(workflow));
+        var id = engine.submit(new Submission("commit", "commit", 1, "request", ""));
+        var observer = new Signals();
+        try (Worker _ = engine.start(WorkerConfig.defaults("commit"), observer)) {
+            assertThat(observer.unavailable.await(10, SECONDS)).isTrue();
+        }
+        assertThat(observer.outcomes).containsExactly("commit.write:lost");
+        // Reconciliation, not a second transaction from the worker, owns the uncertain lease.
+        assertThat(engine.find(id).orElseThrow().steps().get("write").status())
+                .isEqualTo(StepStatus.RUNNING);
+    }
 }
