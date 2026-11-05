@@ -298,4 +298,59 @@ class WorkerIT extends PostgresIT {
         assertThat(observer.outcomes).containsExactly("revoked.slow:lost");
         assertThat(engine.find(id).orElseThrow().steps().get("slow").output()).isEqualTo("winner");
     }
+
+    @Test
+    void recoversFromAStoreOutageWithoutRestartingTheWorker() throws Exception {
+        var action = new GatedAction(1);
+        var workflow =
+                Workflow.builder("partition", 1)
+                        .step(
+                                Step.named(
+                                                "send",
+                                                context ->
+                                                        context.attempt() == 1
+                                                                ? action.run(context)
+                                                                : StepResult.complete(
+                                                                        "sent on "
+                                                                                + context
+                                                                                        .attempt()))
+                                        .retry(2, Duration.ZERO))
+                        .build();
+        try (var proxy = new ChaosProxy(jdbcUrl)) {
+            var source = new PGSimpleDataSource();
+            source.setURL(proxy.jdbcUrl());
+            source.setUser(username);
+            source.setPassword(password);
+            var engine = new Durque(source, List.of(workflow));
+            var id = engine.submit(new Submission("partition", "partition", 1, "request", ""));
+            var observer = new Signals();
+            proxy.partition();
+            var config =
+                    new WorkerConfig(
+                            "partition",
+                            1,
+                            1,
+                            Duration.ofMillis(1500),
+                            Duration.ofMillis(100),
+                            Duration.ofSeconds(1));
+            try (Worker _ = engine.start(config, observer)) {
+                try {
+                    assertThat(observer.unavailable.await(10, SECONDS)).isTrue();
+                    proxy.heal();
+                    assertThat(action.entered.await(10, SECONDS)).isTrue();
+                    proxy.partition();
+                    assertThat(action.interrupted.await(10, SECONDS)).isTrue();
+                } finally {
+                    proxy.heal();
+                    action.release.countDown();
+                }
+                await().atMost(10, SECONDS)
+                        .until(() -> engine.find(id).orElseThrow().status() == RunStatus.SUCCEEDED);
+            }
+            assertThat(observer.outcomes)
+                    .containsExactly("partition.send:lost", "partition.send:succeeded");
+            assertThat(engine.find(id).orElseThrow().steps().get("send").output())
+                    .isEqualTo("sent on 2");
+        }
+    }
 }
