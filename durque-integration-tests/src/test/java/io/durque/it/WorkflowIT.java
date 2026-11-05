@@ -51,4 +51,17 @@ class WorkflowIT extends PostgresIT {
                                 .retry(1, Duration.ZERO))
                 .build();
     }
+
+    private static Workflow report(int version, String format) {
+        return Workflow.builder("report", version)
+                .step(Step.named("render", ctx -> StepResult.complete(ctx.input())))
+                .step(
+                        Step.named(
+                                        "send",
+                                        ctx ->
+                                                StepResult.complete(
+                                                        format + ":" + ctx.outputs().get("render")))
+                                .after("render"))
+                .build();
+    }
 }
