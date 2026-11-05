@@ -72,5 +72,23 @@ class WorkerIT extends PostgresIT {
         private final CountDownLatch entered;
         private final CountDownLatch release = new CountDownLatch(1);
         private final CountDownLatch interrupted = new CountDownLatch(1);
+
+        GatedAction(int participants) {
+            entered = new CountDownLatch(participants);
+        }
+
+        @Override
+        public StepResult run(StepContext context) throws InterruptedException {
+            entered.countDown();
+            try {
+                if (!release.await(15, SECONDS)) {
+                    throw new IllegalStateException("action gate timed out");
+                }
+            } catch (InterruptedException lost) {
+                interrupted.countDown();
+                throw lost;
+            }
+            return StepResult.complete(context.step());
+        }
     }
 }
