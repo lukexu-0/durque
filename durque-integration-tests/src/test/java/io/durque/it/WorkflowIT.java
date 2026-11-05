@@ -32,4 +32,23 @@ import org.junit.jupiter.api.Test;
 
 class WorkflowIT extends PostgresIT {
     private static final Duration LEASE = Duration.ofSeconds(30);
+
+    private static Workflow booking(String name, Action refund, Action release) {
+        return Workflow.builder(name, 1)
+                .step(Step.named("reserve", ctx -> StepResult.complete("R7")).compensate(release))
+                .step(
+                        Step.named("charge", ctx -> StepResult.complete("TX9"))
+                                .after("reserve")
+                                .compensate(refund)
+                                .retry(2, Duration.ZERO))
+                .step(
+                        Step.named(
+                                        "issue",
+                                        ctx -> {
+                                            throw new IllegalStateException("ticket unavailable");
+                                        })
+                                .after("charge")
+                                .retry(1, Duration.ZERO))
+                .build();
+    }
 }
