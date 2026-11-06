@@ -137,3 +137,15 @@ def check_delivery(run, selected, skipped, output):
     expect(steps["confirm"]["output"], output, "confirmation")
 
 
+def check_metrics(port, step, compensating):
+    labels = ['workflow="order"', f'step="{step}"', 'outcome="succeeded"',
+              f'compensation="{str(compensating).lower()}"']
+    # The timer is recorded by the worker just after committing the run transition.
+    for _ in poll(f"successful {step} timer with {labels}", 10):
+        metrics = request(port, "/actuator/prometheus")
+        for line in metrics.splitlines():
+            if line.startswith("durque_attempts_seconds_count{") and all(tag in line for tag in labels):
+                if float(line.split("}", 1)[1].split()[0]) > 0:
+                    return
+
+
