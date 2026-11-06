@@ -134,6 +134,32 @@ class WorkflowIT extends PostgresIT {
         }
     }
 
+    @Test
+    void exhaustedRefundStopsTheSagaWithoutReleasingTheReservation() {
+        var releases = new AtomicBoolean();
+        var workflow =
+                booking(
+                        "refundOutage",
+                        ctx -> {
+                            throw new IllegalStateException("refund rejected");
+                        },
+                        ctx -> {
+                            releases.set(true);
+                            return StepResult.complete("released");
+                        });
+        var engine = new Durque(dataSource, List.of(workflow));
+        var id = engine.submit(new Submission("airline", "refundOutage", 1, "flight", "Rome"));
+        try (var _ = start(engine)) {
+            var run = terminal(engine, id);
+            assertThat(run.status()).isEqualTo(RunStatus.COMPENSATION_FAILED);
+            assertThat(run.steps().get("charge").status())
+                    .isEqualTo(StepStatus.COMPENSATION_FAILED);
+            assertThat(run.steps().get("charge").attempt()).isEqualTo(2);
+            assertThat(run.steps().get("reserve").status()).isEqualTo(StepStatus.SUCCEEDED);
+            assertThat(releases.get()).isFalse();
+        }
+    }
+
     private static Workflow booking(String name, Action refund, Action release) {
         return Workflow.builder(name, 1)
                 .step(Step.named("reserve", ctx -> StepResult.complete("R7")).compensate(release))
