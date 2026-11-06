@@ -149,3 +149,62 @@ def check_metrics(port, step, compensating):
                     return
 
 
+def exercise(jdbc, query):
+    order = dict(tenant="e2e", workflow="order", version=1, key="delivery", input="order-42")
+    with server(jdbc, "first") as first:
+        request(first, "/api/v1/tenants/e2e", {"weight": 2, "maxInFlight": 3}, 204, "PUT")
+        request(first, "/api/v1/buckets/local", {"capacity": 5, "tokensPerSecond": 2}, 204, "PUT")
+        request(first, "/api/v1/tenants/e2e", {"weight": 0, "maxInFlight": 1}, 400, "PUT")
+        request(first, RUNS, dict(order, key=" "), 400)
+        request(first, f"{RUNS}/{uuid.uuid4()}", status=404)
+        original = submit(first, order)
+        path = f"{RUNS}/{original}"
+        shipped = completed(first, original, "SUCCEEDED")
+        check_delivery(shipped, "ship", "pickup", "SHIPPED")
+
+        declined = submit(first, dict(order, key="declined", input="decline"))
+        compensated = completed(first, declined, "COMPENSATED")
+        steps = compensated["steps"]
+        expect(steps["approve"]["status"], "FAILED", "declined approval")
+        expect(steps["reserve"]["status"], "COMPENSATED", "released reservation")
+        check_metrics(first, "reserve", True)
+
+        with server(jdbc, "second") as second:
+            expect(submit(second, order), original, "cross-node replay")
+            request(second, RUNS, dict(order, input="different"), 409)
+            pickup = submit(second, dict(order, key="collection", input="pickup"))
+            collected = completed(first, pickup, "SUCCEEDED")
+            check_delivery(collected, "pickup", "ship", "READY_FOR_PICKUP")
+
+            history = request(second, path + "/history")
+            expect([item["revision"] for item in history],
+                   list(range(1, shipped["revision"] + 1)), "ordered history")
+            initial = request(second, path + "/revisions/1")
+            expect(initial["revision"], 1, "initial revision")
+            expect(initial["status"], "RUNNING", "historical status")
+            expect(initial["steps"]["reserve"]["status"], "READY", "historical reservation")
+            expect(initial["steps"]["confirm"]["status"], "WAITING", "historical confirmation")
+
+    # Both JVMs are gone. Reopen the same database and execute new work from its history.
+    with server(jdbc, "second") as restarted:
+        expect(request(restarted, path), shipped, "persisted shipment")
+        expect(request(restarted, f"{RUNS}/{declined}"), compensated, "persisted compensation")
+        expect(request(restarted, f"{RUNS}/{pickup}"), collected, "persisted pickup")
+        expect(submit(restarted, order), original, "replay after restart")
+        fork = submit(restarted, dict(key="fork", revision=1), path + "/forks")
+        child = completed(restarted, fork, "SUCCEEDED")
+        expect(child["parentId"], original, "fork origin")
+        expect(child["parentRevision"], 1, "fork point")
+        expect(child["key"], "fork", "fork key")
+        expect(child["input"], order["input"], "fork input")
+        check_delivery(child, "ship", "pickup", "SHIPPED")
+        check_metrics(restarted, "ship", False)
+        expect(request(restarted, path + "/history"), history, "unchanged parent history")
+
+    # Read back application-owned records, independent of the engine's reported status.
+    rows = query("SELECT run_id, state FROM order_demo.reservations").splitlines()
+    expect(sorted(rows), sorted([f"{original}|SHIPPED", f"{fork}|SHIPPED",
+                                 f"{declined}|RELEASED", f"{pickup}|READY_FOR_PICKUP"]),
+           "committed business effects")
+
+
