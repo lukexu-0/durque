@@ -1,0 +1,27 @@
+#!/usr/bin/env python3
+"""Exercise the packaged server on loopback against a private PostgreSQL database."""
+
+import json
+import os
+import re
+import signal
+import subprocess
+import sys
+import tempfile
+import time
+import uuid
+from contextlib import closing, contextmanager
+from http.client import HTTPConnection
+from pathlib import Path
+from urllib.parse import urlsplit
+
+
+JAR = Path(__file__).resolve().parents[1] / "durque-server/target/durque-server.jar"
+RUNS = "/api/v1/runs"
+
+
+def expect(actual, expected, label):
+    if actual != expected:
+        raise AssertionError(f"{label}: expected {expected!r}, got {actual!r}")
+
+
