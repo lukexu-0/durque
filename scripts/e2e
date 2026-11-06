@@ -25,3 +25,11 @@ def expect(actual, expected, label):
         raise AssertionError(f"{label}: expected {expected!r}, got {actual!r}")
 
 
+def poll(label, seconds=30):
+    deadline = time.monotonic() + seconds
+    while time.monotonic() < deadline:
+        yield
+        time.sleep(0.1)
+    raise TimeoutError(f"Timed out waiting for {label}")
+
+
