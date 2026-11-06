@@ -128,3 +128,12 @@ def completed(port, run_id, status):
             return run
 
 
+def check_delivery(run, selected, skipped, output):
+    steps = run["steps"]
+    expect(steps["route"]["route"], selected, "delivery route")
+    expect(steps[selected]["status"], "SUCCEEDED", selected)
+    expect(steps[skipped]["status"], "SKIPPED", skipped)
+    expect(steps[skipped]["attempt"], 0, f"{skipped} attempts")
+    expect(steps["confirm"]["output"], output, "confirmation")
+
+
