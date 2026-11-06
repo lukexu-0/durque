@@ -33,6 +33,42 @@ import org.junit.jupiter.api.Test;
 class WorkflowIT extends PostgresIT {
     private static final Duration LEASE = Duration.ofSeconds(30);
 
+    @Test
+    void retryPublishesOnlyTheSuccessfulResultToDependants() {
+        var workflow =
+                Workflow.builder("quote", 1)
+                        .step(
+                                Step.named(
+                                                "price",
+                                                ctx -> {
+                                                    if (ctx.attempt() == 1) {
+                                                        throw new IllegalStateException(
+                                                                "price service unavailable");
+                                                    }
+                                                    return StepResult.complete("12.50");
+                                                })
+                                        .retry(2, Duration.ZERO))
+                        .step(
+                                Step.named(
+                                                "display",
+                                                ctx ->
+                                                        StepResult.complete(
+                                                                "USD "
+                                                                        + ctx.outputs()
+                                                                                .get("price")))
+                                        .after("price"))
+                        .build();
+        var engine = new Durque(dataSource, List.of(workflow));
+        var id = engine.submit(new Submission("shop", "quote", 1, "cart", "socks"));
+        try (var _ = start(engine)) {
+            var run = terminal(engine, id);
+            assertThat(run.status()).isEqualTo(RunStatus.SUCCEEDED);
+            assertThat(run.steps().get("price").attempt()).isEqualTo(2);
+            assertThat(run.steps().get("display").output()).isEqualTo("USD 12.50");
+            assertThat(run.steps().get("display").attempt()).isEqualTo(1);
+        }
+    }
+
     private static Workflow booking(String name, Action refund, Action release) {
         return Workflow.builder(name, 1)
                 .step(Step.named("reserve", ctx -> StepResult.complete("R7")).compensate(release))
