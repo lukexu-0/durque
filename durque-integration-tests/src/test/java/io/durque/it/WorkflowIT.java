@@ -105,6 +105,35 @@ class WorkflowIT extends PostgresIT {
         assertThat(recovery.claim("extra", LEASE)).isEmpty();
     }
 
+    @Test
+    void sagaRetriesRefundBeforeReleasingItsPrerequisite() {
+        var undo = new ConcurrentLinkedQueue<String>();
+        var workflow =
+                booking(
+                        "booking",
+                        ctx -> {
+                            undo.add("refund:" + ctx.outputs().get("charge") + ":" + ctx.attempt());
+                            if (ctx.attempt() == 1) {
+                                throw new IllegalStateException("bank offline");
+                            }
+                            return StepResult.complete("refunded");
+                        },
+                        ctx -> {
+                            undo.add("release:" + ctx.outputs().get("reserve"));
+                            return StepResult.complete("released");
+                        });
+        var engine = new Durque(dataSource, List.of(workflow));
+        var id = engine.submit(new Submission("travel", "booking", 1, "trip", "London"));
+        try (var _ = start(engine)) {
+            var run = terminal(engine, id);
+            assertThat(run.status()).isEqualTo(RunStatus.COMPENSATED);
+            assertThat(undo).containsExactly("refund:TX9:1", "refund:TX9:2", "release:R7");
+            assertThat(run.steps().get("charge").status()).isEqualTo(StepStatus.COMPENSATED);
+            assertThat(run.steps().get("reserve").status()).isEqualTo(StepStatus.COMPENSATED);
+            assertThat(run.steps().get("issue").status()).isEqualTo(StepStatus.FAILED);
+        }
+    }
+
     private static Workflow booking(String name, Action refund, Action release) {
         return Workflow.builder(name, 1)
                 .step(Step.named("reserve", ctx -> StepResult.complete("R7")).compensate(release))
