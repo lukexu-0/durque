@@ -264,6 +264,66 @@ class WorkflowIT extends PostgresIT {
     }
 
     @Test
+    void siblingFailureFencesAnAlreadyExecutingHandlerAndCancelsOutstandingWork() throws Exception {
+        var started = new CountDownLatch(1);
+        var release = new CountDownLatch(1);
+        var applied = new AtomicBoolean();
+        var workflow =
+                Workflow.builder("exportData", 1)
+                        .step(
+                                Step.named(
+                                        "copy",
+                                        ctx -> {
+                                            started.countDown();
+                                            awaitSignal(release);
+                                            return StepResult.complete("copied")
+                                                    .withEffect(connection -> applied.set(true));
+                                        }))
+                        .step(
+                                Step.named("check", ctx -> StepResult.complete("checked"))
+                                        .retry(1, Duration.ZERO))
+                        .step(
+                                Step.named("audit", ctx -> StepResult.complete("logged"))
+                                        .delay(Duration.ofHours(1)))
+                        .step(
+                                Step.named("publish", ctx -> StepResult.complete("published"))
+                                        .after("copy", "check"))
+                        .build();
+        var engine = new Durque(dataSource, List.of(workflow));
+        var id = engine.submit(new Submission("archive", "exportData", 1, "backup", "events"));
+        var first = engine.claim("node-a", LEASE).orElseThrow();
+        var second = engine.claim("node-b", LEASE).orElseThrow();
+        var leases = Map.of(first.step(), first, second.step(), second);
+        var copy = leases.get("copy");
+        try (var pool = Executors.newVirtualThreadPerTaskExecutor()) {
+            var late = pool.submit(() -> engine.complete(copy, engine.invoke(copy)));
+            try {
+                awaitSignal(started);
+                assertThat(
+                                engine.fail(
+                                        leases.get("check"),
+                                        new IllegalStateException("invalid file")))
+                        .isTrue();
+                assertThat(engine.heartbeat(copy, LEASE)).isFalse();
+                assertThatThrownBy(() ->
+                                engine.checkpoint(copy, "page 1", connection -> applied.set(true)))
+                        .isInstanceOf(LostLeaseException.class);
+            } finally {
+                release.countDown();
+            }
+            assertThat(late.get(10, SECONDS)).isFalse();
+        }
+        assertThat(applied.get()).isFalse();
+        var run = view(engine, id);
+        assertThat(run.status()).isEqualTo(RunStatus.FAILED);
+        assertThat(run.steps().get("check").status()).isEqualTo(StepStatus.FAILED);
+        for (String name : List.of("copy", "audit", "publish")) {
+            assertThat(run.steps().get(name).status()).as(name).isEqualTo(StepStatus.CANCELLED);
+        }
+        assertThat(run.steps().get("copy").output()).isNull();
+    }
+
+    @Test
     void rollingDeploymentPinsExistingRunsAndResolvesLatestOnlyOnFirstSubmission()
             throws Exception {
         var v1 = report(1, "legacy");
