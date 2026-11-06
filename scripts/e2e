@@ -56,3 +56,23 @@ def database():
         sql(f"DROP DATABASE {name} WITH (FORCE)")
 
 
+def request(port, path, body=None, status=200, method=None):
+    method = method or ("GET" if body is None else "POST")
+    payload = None if body is None else json.dumps(body).encode()
+    with closing(HTTPConnection("127.0.0.1", port, timeout=5)) as http:
+        http.request(method, path, payload, {"Content-Type": "application/json"})
+        response = http.getresponse()
+        text = response.read().decode()
+        if response.status != status:
+            raise AssertionError(f"{method} {path}: expected {status}, got {response.status}: {text}")
+        if status == 204:
+            expect(text, "", f"{path} empty response")
+            return None
+        if path == "/actuator/prometheus":
+            return text
+        result = json.loads(text)
+        if status >= 400:
+            expect(result["status"], status, f"{path} problem status")
+        return result
+
+
