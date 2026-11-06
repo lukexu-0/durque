@@ -76,3 +76,42 @@ def request(port, path, body=None, status=200, method=None):
         return result
 
 
+@contextmanager
+def server(jdbc, worker):
+    env = dict(os.environ, SPRING_DATASOURCE_URL=jdbc,
+               SPRING_DATASOURCE_USERNAME=os.environ["DURQUE_TEST_USER"],
+               SPRING_DATASOURCE_PASSWORD=os.environ["DURQUE_TEST_PASSWORD"],
+               DURQUE_WORKER_ID=worker, DURQUE_WORKER_ENABLED="true",
+               SERVER_ADDRESS="127.0.0.1", SERVER_PORT="0")
+    java = Path(os.environ["JAVA_HOME"]) / "bin/java"
+    with tempfile.NamedTemporaryFile() as log:
+        process = subprocess.Popen([java, "-jar", JAR], env=env, stdout=log,
+                                   stderr=subprocess.STDOUT, start_new_session=True)
+        try:
+            # Let the OS allocate the port atomically rather than probing a free port.
+            with open(log.name, encoding="utf-8", errors="replace") as stream:
+                output = ""
+                for _ in poll(f"{worker} startup", 60):
+                    if process.poll() is not None:
+                        raise RuntimeError(f"{worker} exited with {process.returncode}")
+                    output += stream.read()
+                    match = re.search(r"Tomcat started on port (\d+)\b", output)
+                    if match:
+                        port = int(match[1])
+                        break
+            expect(request(port, "/actuator/health")["status"], "UP", f"{worker} health")
+            yield port
+            expect(process.poll(), None, f"{worker} premature exit")
+        except BaseException:
+            print(f"{worker} log:", file=sys.stderr)
+            print(Path(log.name).read_text(errors="replace")[-8000:], file=sys.stderr)
+            raise
+        finally:
+            process.terminate()
+            try:
+                process.wait(timeout=10)
+            except subprocess.TimeoutExpired:
+                process.kill()
+                process.wait(timeout=5)
+
+
