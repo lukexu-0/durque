@@ -69,6 +69,42 @@ class WorkflowIT extends PostgresIT {
         }
     }
 
+    @Test
+    void abandonedLeasesConsumeTheSameAttemptBudgetAcrossRestarts() {
+        var workflow =
+                Workflow.builder("importData", 1)
+                        .step(
+                                Step.named("read", ctx -> StepResult.complete("rows"))
+                                        .retry(2, Duration.ZERO))
+                        .step(
+                                Step.named("store", ctx -> StepResult.complete("saved"))
+                                        .after("read"))
+                        .build();
+        var first = new Durque(dataSource, List.of(workflow));
+        var id = first.submit(new Submission("warehouse", "importData", 1, "file", "inventory"));
+        var lease = Duration.ofMillis(200);
+        var abandoned = first.claim("crashed", lease).orElseThrow();
+        var recovery = new Durque(dataSource, List.of(workflow));
+        await().until(() -> {
+            recovery.reconcile(10);
+            return view(recovery, id).steps().get("read").status() == StepStatus.READY;
+        });
+        var last = recovery.claim("replacement", lease).orElseThrow();
+        assertThat(last.attempt()).isEqualTo(2);
+        assertThat(last.fence()).isGreaterThan(abandoned.fence());
+        var run =
+                await().until(
+                                () -> {
+                                    recovery.reconcile(10);
+                                    return view(recovery, id);
+                                },
+                                snapshot -> snapshot.status().terminal());
+        assertThat(run.status()).isEqualTo(RunStatus.FAILED);
+        assertThat(run.steps().get("read").status()).isEqualTo(StepStatus.FAILED);
+        assertThat(run.steps().get("store").status()).isEqualTo(StepStatus.CANCELLED);
+        assertThat(recovery.claim("extra", LEASE)).isEmpty();
+    }
+
     private static Workflow booking(String name, Action refund, Action release) {
         return Workflow.builder(name, 1)
                 .step(Step.named("reserve", ctx -> StepResult.complete("R7")).compensate(release))
