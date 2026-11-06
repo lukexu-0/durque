@@ -33,3 +33,26 @@ def poll(label, seconds=30):
     raise TimeoutError(f"Timed out waiting for {label}")
 
 
+@contextmanager
+def database():
+    jdbc = os.environ["DURQUE_TEST_URL"]
+    url = urlsplit(jdbc[len("jdbc:"):])
+    if not jdbc.startswith("jdbc:postgresql://") or not url.hostname or not url.port:
+        raise ValueError("Expected DURQUE_TEST_URL=jdbc:postgresql://host:port/postgres")
+    name = "durque_e2e_" + uuid.uuid4().hex
+    env = dict(os.environ, PGUSER=os.environ["DURQUE_TEST_USER"],
+               PGPASSWORD=os.environ["DURQUE_TEST_PASSWORD"], PGCONNECT_TIMEOUT="5")
+
+    def sql(command, db=url.path[1:]):
+        return subprocess.check_output(
+            ["psql", "-X", "-w", "-Atq", "-v", "ON_ERROR_STOP=1",
+             "-h", url.hostname, "-p", str(url.port), "-d", db, "-c", command],
+            env=env, text=True, timeout=30).strip()
+
+    sql(f"CREATE DATABASE {name}")
+    try:
+        yield "jdbc:" + url._replace(path="/" + name).geturl(), lambda query: sql(query, name)
+    finally:
+        sql(f"DROP DATABASE {name} WITH (FORCE)")
+
+
