@@ -34,6 +34,90 @@ class WorkflowIT extends PostgresIT {
     private static final Duration LEASE = Duration.ofSeconds(30);
 
     @Test
+    void joinWaitsForBothParallelResultsAndIgnoresTheSkippedBranch() {
+        var shipping = new CountDownLatch(1);
+        var release = new CountDownLatch(1);
+        var workflow =
+                Workflow.builder("fulfil", 1)
+                        .step(Step.named("select", ctx -> StepResult.routed(ctx.input(), "parcel")))
+                        .step(
+                                Step.named(
+                                                "ship",
+                                                ctx -> {
+                                                    shipping.countDown();
+                                                    awaitSignal(release);
+                                                    return StepResult.complete("tracking");
+                                                })
+                                        .when("select", "delivery"))
+                        .step(
+                                Step.named("book", ctx -> StepResult.complete("B4"))
+                                        .when("select", "pickup"))
+                        .step(
+                                Step.named(
+                                                "desk",
+                                                ctx ->
+                                                        StepResult.complete(
+                                                                "desk-"
+                                                                        + ctx.outputs()
+                                                                                .get("book")))
+                                        .after("book"))
+                        .step(
+                                Step.named(
+                                                "pack",
+                                                ctx -> {
+                                                    if (ctx.input().equals("delivery")) {
+                                                        awaitSignal(shipping);
+                                                    }
+                                                    return StepResult.complete(
+                                                            ctx.outputs().get("select")
+                                                                    + "-packed");
+                                                })
+                                        .after("select"))
+                        .step(
+                                Step.named(
+                                                "notify",
+                                                ctx ->
+                                                        StepResult.complete(
+                                                                ctx.outputs().get("pack")
+                                                                        + ":"
+                                                                        + ctx.outputs()
+                                                                                .getOrDefault(
+                                                                                        "ship",
+                                                                                        ctx.outputs()
+                                                                                                .get(
+                                                                                                        "desk"))))
+                                        .after("ship", "desk", "pack"))
+                        .build();
+        var engine = new Durque(dataSource, List.of(workflow));
+        var delivery = engine.submit(new Submission("store", "fulfil", 1, "A", "delivery"));
+        try (var _ = start(engine)) {
+            try {
+                var partial =
+                        await().until(
+                                        () -> view(engine, delivery),
+                                        run ->
+                                                run.steps().get("pack").status()
+                                                        == StepStatus.SUCCEEDED);
+                assertThat(partial.steps().get("ship").status()).isEqualTo(StepStatus.RUNNING);
+                assertThat(partial.steps().get("notify").status()).isEqualTo(StepStatus.WAITING);
+                assertThat(partial.steps().get("book").status()).isEqualTo(StepStatus.SKIPPED);
+                assertThat(partial.steps().get("desk").status()).isEqualTo(StepStatus.SKIPPED);
+            } finally {
+                release.countDown();
+            }
+            var shipped = terminal(engine, delivery);
+            assertThat(shipped.status()).isEqualTo(RunStatus.SUCCEEDED);
+            assertThat(shipped.steps().get("notify").output()).isEqualTo("parcel-packed:tracking");
+
+            var pickup = engine.submit(new Submission("store", "fulfil", 1, "B", "pickup"));
+            var collected = terminal(engine, pickup);
+            assertThat(collected.status()).isEqualTo(RunStatus.SUCCEEDED);
+            assertThat(collected.steps().get("ship").status()).isEqualTo(StepStatus.SKIPPED);
+            assertThat(collected.steps().get("notify").output()).isEqualTo("parcel-packed:desk-B4");
+        }
+    }
+
+    @Test
     void retryPublishesOnlyTheSuccessfulResultToDependants() {
         var workflow =
                 Workflow.builder("quote", 1)
