@@ -115,3 +115,16 @@ def server(jdbc, worker):
                 process.wait(timeout=5)
 
 
+def submit(port, order, path=RUNS):
+    return str(uuid.UUID(request(port, path, order, 202)["id"]))
+
+
+def completed(port, run_id, status):
+    for _ in poll(f"{run_id} to reach {status}"):
+        run = request(port, f"{RUNS}/{run_id}")
+        if run["status"] not in ("RUNNING", "COMPENSATING"):
+            expect(run["id"], run_id, "run id")
+            expect(run["status"], status, f"run {run_id}")
+            return run
+
+
