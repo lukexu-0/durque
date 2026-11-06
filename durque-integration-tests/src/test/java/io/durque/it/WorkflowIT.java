@@ -267,4 +267,11 @@ class WorkflowIT extends PostgresIT {
     private static RunView view(Durque engine, UUID id) {
         return engine.find(id).orElseThrow();
     }
+
+    private static void awaitSignal(CountDownLatch signal)
+            throws InterruptedException, TimeoutException {
+        if (!signal.await(15, SECONDS)) {
+            throw new TimeoutException("parallel handler did not reach its synchronization point");
+        }
+    }
 }
