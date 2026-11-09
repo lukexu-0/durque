@@ -31,3 +31,62 @@ def run_command(command, env):
         return status if status >= 0 else 128 - status
 
 
+def main(command):
+    if not command:
+        sys.exit("Usage: scripts/with-postgres COMMAND [ARG ...]")
+    if os.geteuid() == 0:
+        sys.exit("PostgreSQL must run as a non-root user.")
+    if not shutil.which("pg_config"):
+        sys.exit("Put PostgreSQL 18+ server tools (including pg_config) on PATH.")
+    bindir = Path(subprocess.check_output(["pg_config", "--bindir"], text=True).strip())
+    for program in ("initdb", "pg_ctl", "postgres", "psql"):
+        if not os.access(bindir / program, os.X_OK):
+            sys.exit(f"Missing {bindir / program}; select a PostgreSQL 18+ server installation.")
+
+    signals = (signal.SIGHUP, signal.SIGINT, signal.SIGTERM)
+    for sig in signals:
+        signal.signal(sig, interrupt)
+    root = Path(tempfile.mkdtemp(prefix="durque-pg-"))
+    data = root / "data"
+    log = root / "postgres.log"
+    ctl = [bindir / "pg_ctl", "-D", data, "-w", "-s"]
+    try:
+        password = secrets.token_hex(24)
+        pwfile = root / "password"
+        pwfile.write_text(password + "\n")
+        subprocess.run(
+            [bindir / "initdb", "-D", data, "--no-locale", "--encoding=UTF8", "--no-sync",
+             "--username=postgres", "--auth=scram-sha-256", f"--pwfile={pwfile}"],
+            stdout=subprocess.DEVNULL, check=True,
+        )
+        pwfile.unlink()
+        if int((data / "PG_VERSION").read_text()) < 18:
+            sys.exit(f"PostgreSQL 18+ required; check pg_config on PATH (selected {bindir}).")
+
+        with socket.socket() as probe:
+            probe.bind(("127.0.0.1", 0))
+            port = probe.getsockname()[1]
+            with (data / "postgresql.conf").open("a") as config:
+                config.write(f"\nport = {port}\nlisten_addresses = '127.0.0.1'\nunix_socket_directories = ''\n")
+        try:
+            subprocess.run([*ctl, "-l", log, "start"], check=True)
+        except subprocess.CalledProcessError:
+            if log.exists():
+                sys.stderr.write(log.read_text(errors="replace"))
+            raise
+
+        return run_command(command, dict(
+            os.environ,
+            PATH=f"{bindir}{os.pathsep}{os.environ['PATH']}",
+            DURQUE_TEST_URL=f"jdbc:postgresql://127.0.0.1:{port}/postgres",
+            DURQUE_TEST_USER="postgres",
+            DURQUE_TEST_PASSWORD=password,
+        ))
+    finally:
+        for sig in signals:
+            signal.signal(sig, signal.SIG_IGN)
+        if (data / "postmaster.pid").exists():
+            subprocess.run([*ctl, "-m", "fast", "stop"], check=True)
+        shutil.rmtree(root)
+
+
