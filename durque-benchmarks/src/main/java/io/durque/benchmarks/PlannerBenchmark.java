@@ -41,4 +41,8 @@ public class PlannerBenchmark {
     private Workflow workflow;
     private Map<String, StepView> routed;
     private Map<String, StepView> settled;
+
+    private static StepView waiting(String name) {
+        return new StepView(name, WAITING, 0, null, null, null, null, null);
+    }
 }
