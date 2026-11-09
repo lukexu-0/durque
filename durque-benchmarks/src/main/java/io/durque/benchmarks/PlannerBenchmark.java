@@ -45,4 +45,14 @@ public class PlannerBenchmark {
     private static StepView waiting(String name) {
         return new StepView(name, WAITING, 0, null, null, null, null, null);
     }
+
+    @Benchmark
+    public Planner.Plan fanOut() {
+        return Planner.advance(workflow, RunStatus.RUNNING, routed);
+    }
+
+    @Benchmark
+    public Planner.Plan fanIn() {
+        return Planner.advance(workflow, RunStatus.RUNNING, settled);
+    }
 }
