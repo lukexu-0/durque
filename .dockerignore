@@ -1,0 +1,16 @@
+# Maven reads every reactor POM, but only the server and its dependencies need sources.
+**
+!mvnw
+!.mvn/**
+!pom.xml
+!durque-core/pom.xml
+!durque-postgres/pom.xml
+!durque-testkit/pom.xml
+!durque-spring-boot-starter/pom.xml
+!durque-server/pom.xml
+!durque-integration-tests/pom.xml
+!durque-benchmarks/pom.xml
+!durque-core/src/main/**
+!durque-postgres/src/main/**
+!durque-spring-boot-starter/src/main/**
+!durque-server/src/main/**
