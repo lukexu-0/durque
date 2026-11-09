@@ -1,0 +1,8 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+# Integration tests use Testcontainers unless DURQUE_TEST_URL is set.
+./mvnw -B verify
+# Never run the packaged application against a caller-supplied database.
+exec scripts/with-postgres scripts/e2e
