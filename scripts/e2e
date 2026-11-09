@@ -208,3 +208,13 @@ def exercise(jdbc, query):
            "committed business effects")
 
 
+def terminate(signum, _frame):
+    raise SystemExit(128 + signum)
+
+
+if __name__ == "__main__":
+    signal.signal(signal.SIGTERM, terminate)
+    signal.signal(signal.SIGHUP, terminate)
+    with database() as (jdbc_url, execute):
+        exercise(jdbc_url, execute)
+    print("Durque E2E passed: two JVMs, routing, compensation, history, replay, restart and fork")
