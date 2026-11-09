@@ -1,0 +1,18 @@
+#!/usr/bin/env python3
+"""Run a command against a private, disposable PostgreSQL cluster."""
+
+import os
+import secrets
+import shutil
+import signal
+import socket
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+
+def interrupt(signum, _frame):
+    raise SystemExit(128 + signum)
+
+
