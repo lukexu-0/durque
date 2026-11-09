@@ -16,3 +16,18 @@ def interrupt(signum, _frame):
     raise SystemExit(128 + signum)
 
 
+def run_command(command, env):
+    # On cancellation, stop the command and its children before the database.
+    with subprocess.Popen(command, env=env, start_new_session=True) as child:
+        try:
+            status = child.wait()
+        finally:
+            if child.poll() is None:
+                os.killpg(child.pid, signal.SIGTERM)
+                try:
+                    child.wait(timeout=10)
+                except subprocess.TimeoutExpired:
+                    os.killpg(child.pid, signal.SIGKILL)
+        return status if status >= 0 else 128 - status
+
+
