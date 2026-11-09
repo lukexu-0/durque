@@ -90,3 +90,5 @@ def main(command):
         shutil.rmtree(root)
 
 
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
