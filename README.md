@@ -89,3 +89,16 @@ Use `engine.submit(connection, request)` to join a caller-managed JDBC transacti
 - **Failures:** `.retry(n, initialBackoff)` counts the original attempt and uses capped exponential backoff. Exhaustion cancels unfinished work and revokes its leases. Completed steps with `.compensate(action)` unwind in reverse topological order, one at a time. Compensation has its own retry budget. `COMPENSATION_FAILED` requires intervention. Intermediate checkpoint effects of an unfinished step are already committed and need their own business recovery policy.
 - **Deployments:** persisted runs are pinned to workflow name, version and a graph fingerprint. The digest includes revision and declared options, not Java bytecode. Bump the version for changed handlers and use `.revision(...)` to identify handler semantics. Deploy workers serving both versions before switching producers. Retire old code only after old runs and compensations drain. Workers skip unknown fingerprints; a mismatched definition cannot publish new runs under an existing version.
 
+## Scheduling
+
+The Spring starter starts a worker when a `DataSource` and workflows are present. Set `durque.worker.enabled=false` for a submission-only process. Worker properties under `durque.worker` include `id`, `min-concurrency` (2), `max-concurrency` (32), `lease` (30s), `poll-interval` (200ms) and `target-latency` (500ms). Pool shutdown drains admitted actions; set timeouts on external calls. Allow connection headroom for heartbeats and foreground application work.
+
+```java
+engine.configureTenant("store", new io.durque.TenantPolicy(3, 12));
+engine.configureBucket("carrier", new io.durque.BucketPolicy(20, 5.0));
+```
+
+Tenant rows store weighted deficit and rotation position. Each rotation earns the tenant's weight; `.cost(n)` consumes deficit. Quotas count live physical attempts across JVMs. Rows locked by another dispatcher can be skipped, so weights control service over time, not strict admission order. `.bucket("carrier")` consumes one global token per attempt, including a hedge. An unconfigured bucket blocks its steps. The example admits a burst of 20, then replenishes five per second.
+
+Each JVM uses virtual threads, a bounded adaptive limit driven by observed errors and latency, and `worker.healthy(false)` to constrain new admissions during downstream trouble. `.delay(duration)` and retry deadlines persist in PostgreSQL. Local hierarchical timing wheels wake workers and renew leases; polling discovers work submitted elsewhere. Database time decides eligibility. `.speculateAfter(duration)` allows one redundant attempt in the same logical round. Use it only for repeatable work; the first valid success wins.
+
