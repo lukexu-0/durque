@@ -1,0 +1,87 @@
+# Local, trusted development only. Start the full telemetry stack with:
+# DURQUE_TRACING_ENABLED=true docker compose --profile observability up --build --wait
+x-worker: &worker
+  build: .
+  depends_on:
+    postgres:
+      condition: service_healthy
+  read_only: true
+  tmpfs: [/tmp]
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  stop_grace_period: 40s
+  environment: &environment
+    SERVER_ADDRESS: 0.0.0.0
+    SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/durque
+    SPRING_DATASOURCE_USERNAME: durque
+    SPRING_DATASOURCE_PASSWORD: ${DURQUE_DB_PASSWORD:-durque-local}
+    DURQUE_TRACING_ENABLED: ${DURQUE_TRACING_ENABLED:-false}
+    DURQUE_TRACING_ENDPOINT: http://jaeger:4318/v1/traces
+    MANAGEMENT_TRACING_SAMPLING_PROBABILITY: "1.0"
+
+services:
+  postgres:
+    image: postgres:18.7-alpine3.25
+    environment:
+      POSTGRES_DB: durque
+      POSTGRES_PASSWORD: ${DURQUE_POSTGRES_PASSWORD:-postgres-local}
+      DURQUE_DB_PASSWORD: ${DURQUE_DB_PASSWORD:-durque-local}
+    volumes:
+      - postgres-data:/var/lib/postgresql
+      - ./deploy/init.sql:/docker-entrypoint-initdb.d/01-durque.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", 'PGPASSWORD="$$DURQUE_DB_PASSWORD" psql -h 127.0.0.1 -U durque -d durque -c "SELECT 1"']
+      interval: 5s
+      timeout: 3s
+      retries: 10
+      start_period: 15s
+
+  api:
+    <<: *worker
+    environment:
+      <<: *environment
+      SPRING_APPLICATION_NAME: durque-api
+      DURQUE_WORKER_ID: api
+    ports:
+      - "127.0.0.1:8080:8080"
+
+  worker:
+    <<: *worker
+    environment:
+      <<: *environment
+      SPRING_APPLICATION_NAME: durque-worker
+      DURQUE_WORKER_ID: worker
+      DURQUE_API_ENABLED: "false"
+
+  prometheus:
+    profiles: [observability]
+    image: prom/prometheus:v3.17.0
+    volumes:
+      - ./deploy/prometheus.yaml:/etc/prometheus/prometheus.yml:ro
+    ports:
+      - "127.0.0.1:9090:9090"
+
+  grafana:
+    profiles: [observability]
+    image: grafana/grafana:13.4.1
+    depends_on: [prometheus]
+    environment:
+      GF_AUTH_ANONYMOUS_ENABLED: "true"
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Viewer
+      GF_SECURITY_ADMIN_PASSWORD: ${DURQUE_GRAFANA_PASSWORD:-grafana-local}
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /etc/grafana/dashboards/durque.json
+    volumes:
+      - ./deploy/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./deploy/grafana/dashboards:/etc/grafana/dashboards:ro
+    ports:
+      - "127.0.0.1:3000:3000"
+
+  # Jaeger bundles an OpenTelemetry collector, an in-memory store and a trace UI.
+  jaeger:
+    profiles: [observability]
+    image: jaegertracing/jaeger:2.23.0
+    ports:
+      - "127.0.0.1:16686:16686"
+
+volumes:
+  postgres-data:
