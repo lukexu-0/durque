@@ -120,3 +120,31 @@ Each JVM uses virtual threads, a bounded adaptive limit driven by observed error
 
 Invalid JSON or options return `400`, missing runs/definitions/revisions `404`, conflicting keys `409`, and store failures `503`. For an uncertain submission, retry with the same key and payload.
 
+## Verification and debugging
+
+Run from the repository root. Set `JAVA_HOME` to JDK 27. The checked-in wrapper pins Maven and the distribution checksum. Native PostgreSQL 18+ server tools, `psql` and Python 3 are required for the packaged E2E harness. It uses loopback, disposable credentials and separate databases.
+
+```sh
+scripts/lint                         # ShellCheck, actionlint, Python syntax, Compose
+./mvnw spotless:apply               # format Java after changes
+scripts/verify                       # Testcontainers integration + native packaged E2E
+scripts/with-postgres scripts/verify # alternative: no Docker daemon needed
+```
+
+`verify` enforces compiler warnings, formatting and Checkstyle, runs unit and PostgreSQL tests, then drives two packaged JVMs over HTTP. The E2E harness checks restart persistence, branch output, SQL effects, compensation, history, forks, conflicts and metrics. `ChaosIT` kills a separate worker process, terminates database sessions, cuts TCP connections and races duplicate deliveries. `FencingSchedulesIT` explores 72 feasible serial schedules of two deliveries, expiry, failure, completion and replay against PostgreSQL. It is a bounded check, not proof for arbitrary interleavings.
+
+To reproduce a schedule without threads, add `durque-testkit` to your test dependencies:
+
+```java
+var simulation = new io.durque.testing.Simulation(42, 2)
+        .lease(Duration.ofSeconds(3))
+        .latency(attempt -> Duration.ofSeconds(1))
+        .partition(0, Duration.ofMillis(500), Duration.ofSeconds(4))
+        .duplicateAfter(Duration.ofMillis(100))
+        .start(pureWorkflow, "order-123");
+var status = simulation.run();
+var trace = simulation.history();
+```
+
+Replay requires the same seed, fault configuration and deterministic handlers. Use `simulation.clock()` for time and `advance(duration)` for stepping. The simulator runs the graph planner and models competing deliveries, leases, retries and outages. It rejects SQL effects; it does not model JDBC transactions, quotas or token buckets. Use the PostgreSQL suite for those.
+
