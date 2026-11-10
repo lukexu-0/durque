@@ -42,6 +42,52 @@ public class PlannerBenchmark {
     private Map<String, StepView> routed;
     private Map<String, StepView> settled;
 
+    @Setup
+    public void prepare() {
+        var graph =
+                Workflow.builder("fulfillment", 1)
+                        .step(
+                                Step.named(
+                                        "route",
+                                        context -> StepResult.routed("ship", context.input())));
+        routed = new LinkedHashMap<>();
+        settled = new LinkedHashMap<>();
+        var route = new StepView("route", SUCCEEDED, 1, "order", "ship", null, null, null);
+        routed.put("route", route);
+        settled.put("route", route);
+
+        var branches = new String[width];
+        var expected = new LinkedHashMap<String, StepStatus>();
+        for (int i = 0; i < width; i++) {
+            String name = "line" + i;
+            branches[i] = name;
+            boolean ships = i % 2 == 0;
+            graph.step(
+                    Step.named(name, context -> StepResult.complete(name))
+                            .when("route", ships ? "ship" : "pickup"));
+            routed.put(name, waiting(name));
+            settled.put(
+                    name,
+                    ships
+                            ? new StepView(name, SUCCEEDED, 1, name, null, null, null, null)
+                            : new StepView(name, SKIPPED, 0, null, null, null, null, null));
+            expected.put(name, ships ? READY : SKIPPED);
+        }
+        workflow =
+                graph.step(
+                                Step.named("join", context -> StepResult.complete("done"))
+                                        .after(branches))
+                        .build();
+        routed.put("join", waiting("join"));
+        settled.put("join", waiting("join"));
+
+        // Reject invalid fixtures before collecting samples, not on the measured path.
+        if (!fanOut().equals(new Planner.Plan(RunStatus.RUNNING, expected))
+                || !fanIn().equals(new Planner.Plan(RunStatus.RUNNING, Map.of("join", READY)))) {
+            throw new IllegalStateException("Unexpected branch or join decision");
+        }
+    }
+
     private static StepView waiting(String name) {
         return new StepView(name, WAITING, 0, null, null, null, null, null);
     }
