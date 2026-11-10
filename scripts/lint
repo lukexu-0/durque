@@ -1,0 +1,16 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+# Java checks run in Maven's verify lifecycle, not in this fast tooling pass.
+for script in scripts/*; do
+    [[ -f "$script" ]] || continue
+    IFS= read -r shebang < "$script"
+    case "$shebang" in
+        '#!'*sh) shellcheck "$script" ;;
+        '#!'*python*) PYTHONPYCACHEPREFIX="$PWD/.durque/pycache" python3 -m py_compile "$script" ;;
+        *) echo "Unknown script interpreter: $script" >&2; exit 1 ;;
+    esac
+done
+actionlint
+docker compose -f compose.yaml --profile '*' config --quiet
