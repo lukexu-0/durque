@@ -19,4 +19,13 @@ import java.util.UUID;
 public final class OrderSimulation extends Simulation {
     private static final String GROUP = "Submit to observed completion";
     private static final String RUNS = "/api/v1/runs";
+
+    private static int setting(String suffix, int fallback, int maximum) {
+        String name = "DURQUE_BENCH_" + suffix;
+        int value = Integer.parseInt(System.getenv().getOrDefault(name, Integer.toString(fallback)));
+        if (value < 1 || value > maximum) {
+            throw new IllegalArgumentException(name + " must be between 1 and " + maximum);
+        }
+        return value;
+    }
 }
