@@ -148,3 +148,17 @@ var trace = simulation.history();
 
 Replay requires the same seed, fault configuration and deterministic handlers. Use `simulation.clock()` for time and `advance(duration)` for stepping. The simulator runs the graph planner and models competing deliveries, leases, retries and outages. It rejects SQL effects; it does not model JDBC transactions, quotas or token buckets. Use the PostgreSQL suite for those.
 
+## Observability and measurements
+
+```sh
+DURQUE_TRACING_ENABLED=true docker compose --profile observability up --build --wait
+```
+
+Inspect the [Grafana dashboard](http://127.0.0.1:3000/d/durque), [Prometheus targets](http://127.0.0.1:9090/targets) and [Jaeger traces](http://127.0.0.1:16686). Jaeger is in-memory. `/actuator/health` and `/actuator/prometheus` are served on the API port. Micrometer timers record attempt duration by workflow, step, result and execution mode; worker gauges report active attempts and the current limit. The starter uses the host observation registry. Stop the optional stack with `docker compose --profile observability down`.
+
+```sh
+scripts/benchmark jmh -p width=8 -f 1 -wi 1 -w 100ms -i 1 -r 100ms
+DURQUE_BENCH_USERS=2 DURQUE_BENCH_RAMP_SECONDS=1 scripts/benchmark gatling
+```
+
+JMH measures one in-memory fan-in or fan-out decision, not queue throughput. Gatling submits distinct real orders to `DURQUE_BENCH_URL` (default `http://127.0.0.1:8080`) and checks committed outcomes. Use an isolated database. The group includes polling delay; per-request HTTP latency does not measure workflow duration. Reports go to `durque-benchmarks/target/gatling/`. The short commands are smoke runs, not capacity estimates. Keep worker count, data distribution, poll interval, database hardware and load fixed for comparisons.
