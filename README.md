@@ -102,3 +102,21 @@ Tenant rows store weighted deficit and rotation position. Each rotation earns th
 
 Each JVM uses virtual threads, a bounded adaptive limit driven by observed errors and latency, and `worker.healthy(false)` to constrain new admissions during downstream trouble. `.delay(duration)` and retry deadlines persist in PostgreSQL. Local hierarchical timing wheels wake workers and renew leases; polling discovers work submitted elsewhere. Database time decides eligibility. `.speculateAfter(duration)` allows one redundant attempt in the same logical round. Use it only for repeatable work; the first valid success wins.
 
+## Inspect, replay and fork
+
+`engine.history(id)` lists ordered revisions starting at 1. `engine.at(id, revision)` reconstructs an immutable view from the run header and step deltas. `engine.fork(id, revision, newKey)` creates a separate execution at a running or successful revision. It retains completed outputs and saved progress, resets outstanding attempts and does not inherit compensation rights over the parent's work. A completed fork does not replay effects. Fork before failure, not during compensation.
+
+**A fork is not a database restore or a sandbox.** It neither copies nor undoes business rows. Remaining actions run against the configured services with new idempotency keys. Treat history, error messages and checkpoint tokens as sensitive; plan retention and backups for the application and `durque` schemas together.
+
+| HTTP endpoint | Contract |
+| --- | --- |
+| `POST /api/v1/runs` | `{tenant, workflow, version, key, input}` → `202 {id}`; `input` is text |
+| `GET /api/v1/runs/{id}` | Current run and steps |
+| `GET /api/v1/runs/{id}/history` | Ordered transition log |
+| `GET /api/v1/runs/{id}/revisions/{revision}` | Historical view |
+| `POST /api/v1/runs/{id}/forks` | `{revision, key}` → `202 {id}` |
+| `PUT /api/v1/tenants/{name}` | `{weight, maxInFlight}` → `204` |
+| `PUT /api/v1/buckets/{name}` | `{capacity, tokensPerSecond}` → `204` |
+
+Invalid JSON or options return `400`, missing runs/definitions/revisions `404`, conflicting keys `409`, and store failures `503`. For an uncertain submission, retry with the same key and payload.
+
