@@ -1,0 +1,90 @@
+{
+  "uid": "durque",
+  "title": "Durque workers",
+  "schemaVersion": 41,
+  "editable": false,
+  "refresh": "5s",
+  "time": {"from": "now-15m", "to": "now"},
+  "panels": [
+    {
+      "id": 1,
+      "title": "Scrape targets up",
+      "type": "stat",
+      "gridPos": {"x": 0, "y": 0, "w": 6, "h": 5},
+      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "targets": [
+        {"refId": "A", "expr": "up{job=\"durque\"}", "legendFormat": "{{instance}}", "instant": true}
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "thresholds": {"mode": "absolute", "steps": [{"color": "red", "value": null}, {"color": "green", "value": 1}]},
+          "color": {"mode": "thresholds"}
+        },
+        "overrides": []
+      },
+      "options": {"textMode": "value_and_name", "graphMode": "none"}
+    },
+    {
+      "id": 2,
+      "title": "Attempts by outcome · since worker start",
+      "description": "Includes speculative and compensation attempts. Counters reset when their JVM restarts.",
+      "type": "stat",
+      "gridPos": {"x": 6, "y": 0, "w": 12, "h": 5},
+      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "targets": [
+        {"refId": "A", "expr": "sum by (outcome) (durque_attempts_seconds_count{job=\"durque\"})", "legendFormat": "{{outcome}}", "instant": true}
+      ],
+      "options": {"textMode": "value_and_name", "graphMode": "none"}
+    },
+    {
+      "id": 3,
+      "title": "Unavailability events · since worker start",
+      "type": "stat",
+      "gridPos": {"x": 18, "y": 0, "w": 6, "h": 5},
+      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "targets": [
+        {"refId": "A", "expr": "durque_unavailable_total{job=\"durque\"}", "legendFormat": "{{instance}}", "instant": true}
+      ],
+      "options": {"textMode": "value_and_name", "graphMode": "none"}
+    },
+    {
+      "id": 4,
+      "title": "Active attempts and adaptive limits",
+      "type": "timeseries",
+      "gridPos": {"x": 0, "y": 5, "w": 12, "h": 9},
+      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "targets": [
+        {"refId": "A", "expr": "durque_worker_active{job=\"durque\"}", "legendFormat": "{{instance}} active"},
+        {"refId": "B", "expr": "durque_worker_limit{job=\"durque\"}", "legendFormat": "{{instance}} limit"}
+      ],
+      "fieldConfig": {"defaults": {"min": 0, "decimals": 0}, "overrides": []}
+    },
+    {
+      "id": 5,
+      "title": "Completed attempts per second",
+      "type": "timeseries",
+      "gridPos": {"x": 12, "y": 5, "w": 12, "h": 9},
+      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "targets": [
+        {"refId": "A", "expr": "sum by (outcome) (rate(durque_attempts_seconds_count{job=\"durque\"}[$__rate_interval]))", "legendFormat": "{{outcome}}"}
+      ],
+      "fieldConfig": {"defaults": {"min": 0, "unit": "ops"}, "overrides": []}
+    },
+    {
+      "id": 6,
+      "title": "Mean attempt duration by step",
+      "description": "Across both JVMs over the rate interval. Idle steps have no samples.",
+      "type": "timeseries",
+      "gridPos": {"x": 0, "y": 14, "w": 24, "h": 9},
+      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (workflow, step, compensation) (rate(durque_attempts_seconds_sum{job=\"durque\"}[$__rate_interval])) / sum by (workflow, step, compensation) (rate(durque_attempts_seconds_count{job=\"durque\"}[$__rate_interval]))",
+          "legendFormat": "{{workflow}} / {{step}} · compensation={{compensation}}"
+        }
+      ],
+      "fieldConfig": {"defaults": {"min": 0, "unit": "s"}, "overrides": []}
+    }
+  ]
+}
