@@ -1,0 +1,28 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+case "${1:-}" in
+    jmh)
+        shift
+        ./mvnw -B -ntp -pl durque-benchmarks -am -Pjmh -DskipTests package
+        target=durque-benchmarks/target
+        exec "${JAVA_HOME:+$JAVA_HOME/bin/}java" -cp "$target/classes:$(<"$target/jmh.classpath")" \
+            org.openjdk.jmh.Main -foe true "$@"
+        ;;
+    gatling)
+        if (( $# == 1 )); then
+            exec ./mvnw -B -ntp -pl durque-benchmarks -am -Pgatling -DskipTests integration-test
+        fi
+        ;;
+esac
+
+cat >&2 <<'USAGE'
+Usage: scripts/benchmark jmh [JMH options] | gatling
+  scripts/benchmark jmh -p width=8 -f 1 -wi 1 -w 100ms -i 1 -r 100ms
+  DURQUE_BENCH_USERS=2 DURQUE_BENCH_RAMP_SECONDS=1 scripts/benchmark gatling
+Gatling submits real orders. Start a test server with a worker and an isolated database.
+DURQUE_BENCH_ settings: URL=http://127.0.0.1:8080 USERS=100 RAMP_SECONDS=10
+                        POLL_MS=100 MAX_POLLS=100 HTTP_P99_MS=5000
+USAGE
+exit 2
