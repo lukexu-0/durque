@@ -37,7 +37,7 @@ final class Submissions {
             return duplicate.get();
         }
         Workflow workflow = catalog.require(request.workflow(), request.version());
-        Catalog.pin(c, workflow);
+        boolean firstVersion = Catalog.pin(c, workflow);
         Db.update(
                 c,
                 "INSERT INTO durque.tenants (name) VALUES (?) ON CONFLICT DO NOTHING",
@@ -47,8 +47,9 @@ final class Submissions {
                         c,
                         """
                         INSERT INTO durque.runs
-                            (tenant, workflow, version, fingerprint, request_key, input, status, parent_id, parent_revision)
-                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                            (tenant, workflow, version, fingerprint, request_key, input, status,
+                             parent_id, parent_revision, traceparent)
+                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                         ON CONFLICT (tenant, request_key) DO NOTHING RETURNING id
                         """,
                         row -> row.getObject(1, UUID.class),
@@ -60,8 +61,12 @@ final class Submissions {
                         request.input(),
                         parent == null ? RunStatus.RUNNING : parent.status(),
                         parent == null ? null : parent.id(),
-                        parent == null ? null : parent.revision());
+                        parent == null ? null : parent.revision(),
+                        TraceParent.capture());
         if (inserted.isEmpty()) {
+            if (firstVersion) {
+                Catalog.discardUnpublished(c, workflow);
+            }
             // ON CONFLICT waited for the winner. A new statement sees it at READ COMMITTED.
             return existing(c, request, parent).orElseThrow();
         }
