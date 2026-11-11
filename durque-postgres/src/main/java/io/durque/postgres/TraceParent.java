@@ -34,4 +34,10 @@ final class TraceParent {
                 });
         return carrier.value;
     }
+
+    static Scope open(String traceParent) {
+        return traceParent == null
+                ? Scope.noop()
+                : PROPAGATOR.extract(Context.root(), traceParent, GETTER).makeCurrent();
+    }
 }
