@@ -31,10 +31,6 @@ final class Catalog {
         fingerprints = versions.values().stream().map(Workflow::fingerprint).toArray(String[]::new);
     }
 
-    Collection<Workflow> all() {
-        return versions.values();
-    }
-
     String[] fingerprints() {
         return fingerprints;
     }
@@ -47,7 +43,8 @@ final class Catalog {
         return workflow;
     }
 
-    static void pin(Connection c, Workflow workflow) throws SQLException {
+    /** Returns true only when this transaction provisionally introduced the version. */
+    static boolean pin(Connection c, Workflow workflow) throws SQLException {
         int inserted =
                 Db.update(
                         c,
@@ -76,5 +73,15 @@ final class Catalog {
                             + workflow.version()
                             + " has changed. Publish changes under a new version.");
         }
+        return inserted == 1;
+    }
+
+    static void discardUnpublished(Connection c, Workflow workflow) throws SQLException {
+        // Only called for a definition inserted by this submission, before it was ever visible.
+        Db.update(
+                c,
+                "DELETE FROM durque.definitions WHERE workflow = ? AND version = ?",
+                workflow.name(),
+                workflow.version());
     }
 }
