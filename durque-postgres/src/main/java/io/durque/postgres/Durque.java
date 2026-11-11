@@ -178,7 +178,11 @@ public final class Durque {
     }
 
     public Optional<Instant> nextDeadline() {
-        return Db.tx(source, c -> Dispatch.nextDeadline(c, catalog));
+        return Db.tx(source, c -> Wakeups.next(c, catalog).map(Wakeups.Deadline::at));
+    }
+
+    Optional<Duration> nextDelay() {
+        return Db.tx(source, c -> Wakeups.next(c, catalog).map(Wakeups.Deadline::delay));
     }
 
     private static void requireLease(Duration duration) {
