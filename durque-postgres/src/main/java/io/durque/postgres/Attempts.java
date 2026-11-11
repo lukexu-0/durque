@@ -91,17 +91,22 @@ final class Attempts {
     }
 
     private static boolean lock(Connection c, Workflow workflow, Lease lease) throws SQLException {
-        // Always acquire the run first. Re-evaluate the fence and deadline *after* any wait on it.
-        // With both locks held, neither a new claim nor reconciliation can pass this commit point.
+        // Lock the run first. A pure attempt lock wait need not recheck LIVE, so test the
+        // deadline again outside the materialized row lock before authorizing any effect.
         return Db.one(
                                 c,
-                                "SELECT id FROM durque.runs WHERE id = ? FOR UPDATE",
+                                "SELECT id FROM durque.runs WHERE id = ? FOR NO KEY UPDATE",
                                 row -> true,
                                 lease.runId())
                         .isPresent()
                 && Db.one(
                                 c,
-                                "SELECT 1 " + LIVE + " FOR UPDATE OF a",
+                                "WITH locked AS MATERIALIZED (SELECT a.expires_at "
+                                        + LIVE
+                                        + """
+                                        FOR UPDATE OF a)
+                                        SELECT 1 FROM locked WHERE expires_at > clock_timestamp()
+                                        """,
                                 row -> true,
                                 identity(lease, workflow))
                         .isPresent();
@@ -224,7 +229,7 @@ final class Attempts {
                         FROM durque.attempts a JOIN durque.runs r ON r.id = a.run_id
                         WHERE a.status = 'ACTIVE' AND a.expires_at <= statement_timestamp()
                             AND r.fingerprint = ANY (?::text[])
-                        ORDER BY a.expires_at, a.fence LIMIT ? FOR UPDATE OF r SKIP LOCKED
+                        ORDER BY a.expires_at, a.fence LIMIT ? FOR NO KEY UPDATE OF r SKIP LOCKED
                         """,
                         row ->
                                 new Lease(
@@ -237,7 +242,8 @@ final class Attempts {
                                         row.getString(7),
                                         row.getBoolean(8),
                                         row.getBoolean(9),
-                                        Db.instant(row, "expires_at")),
+                                        Db.instant(row, "expires_at"),
+                                        null),
                         catalog.fingerprints(),
                         limit);
         int reclaimed = 0;
