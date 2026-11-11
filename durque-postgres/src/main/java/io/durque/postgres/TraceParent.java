@@ -17,4 +17,21 @@ final class TraceParent {
     private String value;
 
     private TraceParent() {}
+
+    static String capture() {
+        var context = Context.current();
+        if (!Span.fromContext(context).getSpanContext().isValid()) {
+            return null;
+        }
+        var carrier = new TraceParent();
+        PROPAGATOR.inject(
+                context,
+                carrier,
+                (target, key, value) -> {
+                    if (HEADER.equals(key)) {
+                        target.value = value;
+                    }
+                });
+        return carrier.value;
+    }
 }
