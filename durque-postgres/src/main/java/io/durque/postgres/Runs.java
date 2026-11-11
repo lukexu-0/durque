@@ -70,11 +70,17 @@ final class Runs {
         try (var query =
                 c.prepareStatement(
                         """
-                        SELECT DISTINCT ON (name) name, status, attempt, output, route, checkpoint, error, due_at
-                        FROM durque.step_history WHERE run_id = ? AND revision <= ?
-                        ORDER BY name, revision DESC
+                        SELECT s.name, h.*
+                        FROM durque.steps s
+                        CROSS JOIN LATERAL (
+                            SELECT status, attempt, output, route, checkpoint, error, due_at
+                            FROM durque.step_history
+                            WHERE run_id = s.run_id AND name = s.name AND revision <= ?
+                            ORDER BY revision DESC LIMIT 1
+                        ) h
+                        WHERE s.run_id = ?
                         """)) {
-            Db.bind(query, id, revision);
+            Db.bind(query, revision, id);
             try (var row = query.executeQuery()) {
                 while (row.next()) {
                     String name = row.getString("name");
