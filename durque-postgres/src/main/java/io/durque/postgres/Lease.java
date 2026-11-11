@@ -14,4 +14,5 @@ public record Lease(
         String worker,
         boolean speculative,
         boolean compensating,
-        Instant expiresAt) {}
+        Instant expiresAt,
+        String traceParent) {}
