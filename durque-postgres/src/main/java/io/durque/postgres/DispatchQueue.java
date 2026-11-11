@@ -57,37 +57,49 @@ final class DispatchQueue {
                 OFFSET (t.max_in_flight - 1))
             """;
 
-    private static final String NEXT_TENANT =
+    // Pick the fair prefix BEFORE trying row locks. SKIP LOCKED alone would turn a 100:1
+    // schedule into 1:1 if two dispatchers repeatedly raced for the same two tenants.
+    private static final String NEXT_TENANTS =
             CLOCK
                     + """
-                    SELECT t.name, t.turn, t.weight, t.deficit FROM durque.tenants t
-                    WHERE t.turn > ? AND EXISTS (SELECT 1
+                    , priority AS MATERIALIZED (
+                        SELECT t.name, t.turn FROM durque.tenants t
+                        WHERE t.turn > ? AND EXISTS (SELECT 1
                     """
                     + READY
-                    + " AND r.tenant = t.name)\n"
+                    + " AND r.tenant = t.name) "
                     + QUOTA
                     + """
-                    ORDER BY t.turn LIMIT 1 FOR NO KEY UPDATE OF t SKIP LOCKED
+                        ORDER BY t.turn LIMIT ?
+                    )
+                    SELECT p.name, p.turn, owned.turn IS DISTINCT FROM p.turn AS busy
+                    FROM priority p LEFT JOIN LATERAL (
+                        SELECT t.turn FROM durque.tenants t WHERE t.name = p.name
+                        FOR NO KEY UPDATE OF t SKIP LOCKED
+                    ) owned ON true
+                    ORDER BY p.turn
                     """;
 
-    // A separate statement gets a fresh READ COMMITTED snapshot *after* taking the tenant lock.
-    // A dispatch that committed just as NEXT_TENANT locked the row may have used the last slot.
-    private static final String NEXT_JOB =
+    // Recheck quotas and readiness in a fresh READ COMMITTED snapshot after taking the tenant
+    // locks. A busy individual run, unlike a busy scheduler turn, can safely be skipped.
+    private static final String NEXT_JOBS =
             CLOCK
                     + """
-                    SELECT r.id, r.workflow, r.version, s.name, s.cost, s.bucket, s.status = 'RUNNING' AS hedge
+                    SELECT t.name AS tenant, t.weight, t.deficit, job.*
+                    FROM durque.tenants t CROSS JOIN LATERAL (
+                        SELECT r.id, r.workflow, r.version, r.traceparent, s.name, s.cost, s.bucket,
+                               s.status = 'RUNNING' AS hedge
                     """
                     + READY
                     + """
-                    AND r.tenant = ? AND EXISTS (
-                        SELECT FROM durque.tenants t WHERE t.name = ?
+                        AND r.tenant = t.name
+                        ORDER BY coalesce(s.due_at, s.hedge_at), s.run_id, s.name
+                        LIMIT 1 FOR NO KEY UPDATE OF r, s SKIP LOCKED
+                    ) job
+                    WHERE t.name = ANY (?::text[])
                     """
                     + QUOTA
-                    + """
-                    )
-                    ORDER BY coalesce(s.due_at, s.hedge_at), s.run_id, s.name
-                    LIMIT 1 FOR UPDATE OF r, s SKIP LOCKED
-                    """;
+                    + " ORDER BY t.turn";
 
     private static final String[] EMPTY = {};
     private final String[] fingerprints;
@@ -119,9 +131,12 @@ final class DispatchQueue {
             String name,
             int cost,
             String bucket,
-            boolean hedge) {}
+            boolean hedge,
+            String traceParent) {}
 
-    private record Tenant(String name, long turn, int weight, long deficit) {
+    private record Candidate(String name, long turn, boolean busy) {}
+
+    private record Tenant(String name, int weight, long deficit) {
         // Zero means a fresh visit. Positive credit is still spendable on this turn.
         long credit() {
             return deficit == 0 ? weight : deficit;
@@ -160,25 +175,27 @@ final class DispatchQueue {
         void settle(Connection c) throws SQLException {
             // Jump whole empty rounds without repeated SQL scans. Every queue gets a quantum
             // per round. Those visited before the winner rotate once more, in visit order.
-            for (int i = 0; i < visited.size(); i++) {
-                Head head = visited.get(i);
-                Tenant tenant = head.tenant;
-                long credit = tenant.credit() + rounds * tenant.weight;
-                if (i < winner) {
-                    credit += tenant.weight;
-                } else if (i == winner) {
-                    credit -= head.job.cost;
+            // The batch preserves sequence allocation order without a network trip per tenant.
+            try (var update =
+                    c.prepareStatement(
+                            """
+                            UPDATE durque.tenants SET deficit = ?,
+                                turn = CASE WHEN ? THEN nextval('durque.turns') ELSE turn END
+                            WHERE name = ?
+                            """)) {
+                for (int i = 0; i < visited.size(); i++) {
+                    Head head = visited.get(i);
+                    Tenant tenant = head.tenant;
+                    long credit = tenant.credit() + rounds * tenant.weight;
+                    if (i < winner) {
+                        credit += tenant.weight;
+                    } else if (i == winner) {
+                        credit -= head.job.cost;
+                    }
+                    Db.bind(update, credit, i < winner || credit == 0, tenant.name);
+                    update.addBatch();
                 }
-                Db.update(
-                        c,
-                        """
-                        UPDATE durque.tenants SET deficit = ?,
-                          turn = CASE WHEN ? THEN nextval('durque.turns') ELSE turn END
-                        WHERE name = ?
-                        """,
-                        credit,
-                        i < winner || credit == 0,
-                        tenant.name);
+                update.executeBatch();
             }
         }
     }
@@ -186,47 +203,76 @@ final class DispatchQueue {
     Optional<Round> next(Connection c) throws SQLException {
         Round round = new Round();
         long after = 0;
+        // Unit-cost queues normally need just one head. Fetch additional heads in bounded
+        // batches only when the leader is unfunded or all of its runs are locked.
+        int batchSize = 1;
         while (true) {
-            var tenant =
-                    Db.one(
+            var candidates =
+                    Db.list(
                             c,
-                            NEXT_TENANT,
-                            rs ->
-                                    new Tenant(
-                                            rs.getString("name"),
-                                            rs.getLong("turn"),
-                                            rs.getInt("weight"),
-                                            rs.getLong("deficit")),
+                            NEXT_TENANTS,
+                            row ->
+                                    new Candidate(
+                                            row.getString("name"),
+                                            row.getLong("turn"),
+                                            row.getBoolean("busy")),
                             after,
                             fingerprints,
                             blockedBuckets,
-                            blockedHedges);
-            if (tenant.isEmpty()) {
-                return round.visited.isEmpty() ? Optional.empty() : Optional.of(round);
+                            blockedHedges,
+                            batchSize);
+            if (candidates.isEmpty()) {
+                break;
             }
-            Tenant t = tenant.get();
-            after = t.turn;
-            var job =
-                    Db.one(
+            int available = 0;
+            while (available < candidates.size() && !candidates.get(available).busy) {
+                available++;
+            }
+            if (available == 0) {
+                return Optional.empty();
+            }
+            var names = new String[available];
+            for (int i = 0; i < available; i++) {
+                names[i] = candidates.get(i).name;
+            }
+            var heads =
+                    Db.list(
                             c,
-                            NEXT_JOB,
-                            rs ->
-                                    new Job(
-                                            rs.getObject("id", UUID.class),
-                                            rs.getString("workflow"),
-                                            rs.getInt("version"),
-                                            rs.getString("name"),
-                                            rs.getInt("cost"),
-                                            rs.getString("bucket"),
-                                            rs.getBoolean("hedge")),
+                            NEXT_JOBS,
+                            row ->
+                                    new Head(
+                                            new Tenant(
+                                                    row.getString("tenant"),
+                                                    row.getInt("weight"),
+                                                    row.getLong("deficit")),
+                                            new Job(
+                                                    row.getObject("id", UUID.class),
+                                                    row.getString("workflow"),
+                                                    row.getInt("version"),
+                                                    row.getString("name"),
+                                                    row.getInt("cost"),
+                                                    row.getString("bucket"),
+                                                    row.getBoolean("hedge"),
+                                                    row.getString("traceparent"))),
                             fingerprints,
                             blockedBuckets,
                             blockedHedges,
-                            t.name,
-                            t.name);
-            if (job.isPresent() && round.offer(new Head(t, job.get()))) {
-                return Optional.of(round);
+                            names);
+            for (var head : heads) {
+                if (round.offer(head)) {
+                    return Optional.of(round);
+                }
             }
+            if (available < candidates.size()) {
+                // A concurrent reservation could still win. Do not fund an incomplete round.
+                return Optional.empty();
+            }
+            if (available < batchSize) {
+                break;
+            }
+            after = candidates.getLast().turn;
+            batchSize = 32;
         }
+        return round.visited.isEmpty() ? Optional.empty() : Optional.of(round);
     }
 }
