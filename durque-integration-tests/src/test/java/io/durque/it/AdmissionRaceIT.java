@@ -104,4 +104,12 @@ class AdmissionRaceIT extends PostgresIT {
                 .pollInterval(Duration.ofMillis(10))
                 .atMost(5, SECONDS);
     }
+
+    private Durque engine(Workflow... workflows) {
+        return new Durque(dataSource, List.of(workflows));
+    }
+
+    private static Step.Builder work() {
+        return Step.named("work", context -> StepResult.complete(context.input()));
+    }
 }
