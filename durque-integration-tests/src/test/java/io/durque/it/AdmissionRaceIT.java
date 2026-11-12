@@ -69,4 +69,10 @@ class AdmissionRaceIT extends PostgresIT {
             }
         }
     }
+
+    private static ConditionFactory poll() {
+        return await().pollDelay(Duration.ZERO)
+                .pollInterval(Duration.ofMillis(10))
+                .atMost(5, SECONDS);
+    }
 }
