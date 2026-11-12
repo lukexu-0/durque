@@ -135,13 +135,16 @@ final class WorkerPool implements Worker {
         if (closing || changed.availablePermits() != 0) {
             return;
         }
-        // A durable deadline is only a hint. Polling also discovers work submitted by other JVMs.
-        var deadline = engine.nextDeadline();
-        if (deadline.isPresent()) {
-            Duration delay = Duration.between(Instant.now(), deadline.get());
-            if (delay.compareTo(config.pollInterval()) < 0) {
-                timers.schedule(wakeup, WorkerTimers.now().plus(delay));
+        // Compare a DB-relative interval with a monotonic clock. An overdue result may indicate
+        // a contended row or a deadline crossed between the empty claim and this lookup.
+        Instant requested = WorkerTimers.now();
+        var remaining = engine.nextDelay();
+        if (remaining.isPresent() && remaining.get().compareTo(config.pollInterval()) < 0) {
+            var delay = remaining.get();
+            if (delay.isZero()) {
+                delay = Duration.ofMillis(10);
             }
+            timers.schedule(wakeup, requested.plus(delay));
         }
         try {
             changed.tryAcquire(
@@ -183,7 +186,9 @@ final class WorkerPool implements Worker {
 
         @Override
         public void run() {
-            callbackScope.run(this::execute);
+            try (var _ = TraceParent.open(lease.traceParent())) {
+                callbackScope.run(this::execute);
+            }
         }
 
         private void execute() {
@@ -253,6 +258,9 @@ final class WorkerPool implements Worker {
                                 lease.step(),
                                 lease.speculative(),
                                 lease.compensating()));
+                if (lost) {
+                    throw new LostLeaseException("Lease expired before invocation");
+                }
                 return engine.invoke(lease);
             } finally {
                 synchronized (this) {
@@ -271,7 +279,11 @@ final class WorkerPool implements Worker {
         // The independent watchdog can still interrupt a handler when the heartbeat itself is
         // stuck.
         private void arm(Instant requested) {
-            giveUpAt = WorkerTimers.now().plus(config.lease());
+            giveUpAt = requested.plus(config.lease());
+            if (!WorkerTimers.now().isBefore(giveUpAt)) {
+                fence();
+                return;
+            }
             timers.schedule(heartbeat, requested.plus(renewalInterval));
             timers.schedule(watchdog, giveUpAt);
         }
