@@ -54,6 +54,11 @@ class AdmissionRaceIT extends PostgresIT {
 
     private record Race<T>(T leader, Optional<Lease> challenger) {}
 
+    private static int awaitWaiter(Connection blocker, Instant notBefore) throws SQLException {
+        int pid = blocker.unwrap(PGConnection.class).getBackendPID();
+        return poll().until(() -> waiter(blocker, pid, notBefore), Objects::nonNull);
+    }
+
     private static Integer waiter(Connection connection, int blocker, Instant notBefore)
             throws SQLException {
         try (var sql =
