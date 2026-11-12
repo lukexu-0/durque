@@ -54,6 +54,30 @@ class AdmissionRaceIT extends PostgresIT {
 
     private record Race<T>(T leader, Optional<Lease> challenger) {}
 
+    private <T> Race<T> raceClaim(String gate, Callable<T> action, Durque other, Instant notBefore)
+            throws Exception {
+        try (var threads = Executors.newVirtualThreadPerTaskExecutor();
+                var blocker = dataSource.getConnection()) {
+            blocker.setAutoCommit(false);
+            Future<T> leader;
+            Future<Optional<Lease>> challenger;
+            try (var lock = blocker.prepareStatement("SELECT pg_advisory_xact_lock(hashtext(?))")) {
+                lock.setString(1, gate);
+                lock.execute();
+                leader = threads.submit(action);
+                int committing = awaitWaiter(blocker, notBefore);
+                challenger = threads.submit(() -> other.claim("challenger", LEASE));
+                // Release only once the challenger has made its decision or is waiting for the
+                // leader.
+                poll().until(() ->
+                        challenger.isDone() || waiter(blocker, committing, Instant.EPOCH) != null);
+            } finally {
+                blocker.rollback();
+            }
+            return new Race<>(leader.get(5, SECONDS), challenger.get(5, SECONDS));
+        }
+    }
+
     private static int awaitWaiter(Connection blocker, Instant notBefore) throws SQLException {
         int pid = blocker.unwrap(PGConnection.class).getBackendPID();
         return poll().until(() -> waiter(blocker, pid, notBefore), Objects::nonNull);
