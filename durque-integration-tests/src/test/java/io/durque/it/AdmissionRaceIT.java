@@ -104,6 +104,33 @@ class AdmissionRaceIT extends PostgresIT {
         assertThat(order).containsExactly("priority", "priority", "priority", "regular");
     }
 
+    @Test
+    void losingALatestSubmissionDoesNotPinTheUnusedDefinition() throws Exception {
+        var v1 = engine(Workflow.builder("upgrade", 1).step(work()).build());
+        var v2 = engine(Workflow.builder("upgrade", 2).step(work()).build());
+        // Ensure the duplicate waits on the run key, not on creation of the tenant.
+        v1.configureTenant("rollout", new TenantPolicy(1, 10));
+        var request = new Submission("rollout", "upgrade", 0, "same", "");
+        try (var threads = Executors.newVirtualThreadPerTaskExecutor();
+                var connection = dataSource.getConnection()) {
+            connection.setAutoCommit(false);
+            var winner = v1.submit(connection, request);
+            var duplicate = threads.submit(() -> v2.submit(request));
+            try {
+                awaitWaiter(connection, Instant.EPOCH);
+            } finally {
+                connection.commit();
+            }
+            assertThat(duplicate.get(5, SECONDS)).isEqualTo(winner);
+            assertThat(v1.find(winner).orElseThrow().version()).isEqualTo(1);
+        }
+
+        var revised =
+                engine(Workflow.builder("upgrade", 2).revision("revised").step(work()).build());
+        var next = revised.submit(new Submission("rollout", "upgrade", 0, "new", ""));
+        assertThat(revised.claim("upgraded", LEASE).orElseThrow().runId()).isEqualTo(next);
+    }
+
     private record Race<T>(T leader, Optional<Lease> challenger) {}
 
     private <T> Race<T> raceClaim(String gate, Callable<T> action, Durque other, Instant notBefore)
