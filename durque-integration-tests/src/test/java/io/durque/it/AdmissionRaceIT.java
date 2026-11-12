@@ -75,6 +75,35 @@ class AdmissionRaceIT extends PostgresIT {
         assertThat(other.claim("next", LEASE).orElseThrow().runId()).isEqualTo(queued);
     }
 
+    @Test
+    void overlappingDispatchersSpendThreePriorityTurnsBeforeRotating() throws Exception {
+        var priority = Workflow.builder("priority", 1).step(work()).build();
+        var regular = Workflow.builder("regular", 1).step(work()).build();
+        var first = engine(priority, regular);
+        var second = engine(priority, regular);
+        first.configureTenant("gold", new TenantPolicy(3, 10));
+        first.configureTenant("silver", new TenantPolicy(1, 10));
+        for (int i = 0; i < 4; i++) {
+            first.submit(new Submission("gold", "priority", 1, "job-" + i, ""));
+            first.submit(new Submission("silver", "regular", 1, "job-" + i, ""));
+        }
+
+        var order = new ArrayList<String>();
+        for (int pair = 0; pair < 2; pair++) {
+            var race =
+                    raceClaim(
+                            "INSERT:leader",
+                            () -> first.claim("leader", LEASE).orElseThrow(),
+                            second,
+                            Instant.EPOCH);
+            order.add(race.leader().workflow());
+            // A dispatcher that yielded the contested turn retries after the leader commits.
+            var next = race.challenger().or(() -> second.claim("retry", LEASE));
+            order.add(next.orElseThrow().workflow());
+        }
+        assertThat(order).containsExactly("priority", "priority", "priority", "regular");
+    }
+
     private record Race<T>(T leader, Optional<Lease> challenger) {}
 
     private <T> Race<T> raceClaim(String gate, Callable<T> action, Durque other, Instant notBefore)
