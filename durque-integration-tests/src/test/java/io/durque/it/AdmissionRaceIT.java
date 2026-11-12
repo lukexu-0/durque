@@ -52,6 +52,29 @@ class AdmissionRaceIT extends PostgresIT {
         }
     }
 
+    @Test
+    void anUncommittedRenewalStillOccupiesTheOnlySlotAfterTheOldDeadline() throws Exception {
+        var owner = engine(Workflow.builder("running", 1).step(work()).build());
+        var other = engine(Workflow.builder("waiting", 1).step(work()).build());
+        owner.configureTenant("limited", new TenantPolicy(1, 1));
+        owner.submit(new Submission("limited", "running", 1, "a", ""));
+        var queued = other.submit(new Submission("limited", "waiting", 1, "b", ""));
+        var active = owner.claim("renewer", Duration.ofSeconds(1)).orElseThrow();
+
+        // The other dispatcher cannot reconcile the apparently expired, unsupported workflow.
+        var race =
+                raceClaim(
+                        "UPDATE:renewer",
+                        () -> owner.heartbeat(active, LEASE),
+                        other,
+                        active.expiresAt());
+        assertThat(race.leader()).isTrue();
+        assertThat(race.challenger()).isEmpty();
+        assertThat(other.claim("afterRenewal", LEASE)).isEmpty();
+        assertThat(owner.complete(active, StepResult.complete("done"))).isTrue();
+        assertThat(other.claim("next", LEASE).orElseThrow().runId()).isEqualTo(queued);
+    }
+
     private record Race<T>(T leader, Optional<Lease> challenger) {}
 
     private <T> Race<T> raceClaim(String gate, Callable<T> action, Durque other, Instant notBefore)
