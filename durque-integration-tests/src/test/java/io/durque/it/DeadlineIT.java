@@ -35,4 +35,12 @@ class DeadlineIT extends PostgresIT {
             update.executeUpdate();
         }
     }
+
+    private static Workflow workflow(String name, Step.Builder step) {
+        return Workflow.builder(name, 1).step(step).build();
+    }
+
+    private static Step.Builder work() {
+        return Step.named("work", context -> StepResult.complete("done"));
+    }
 }
