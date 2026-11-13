@@ -88,6 +88,20 @@ class DeadlineIT extends PostgresIT {
         assertThat(engine.nextDeadline()).contains(start);
     }
 
+    private void deplete(Durque engine, Workflow workflow, double rate, Instant at)
+            throws SQLException {
+        engine.configureBucket(workflow.name(), new BucketPolicy(1, rate));
+        submit(engine, workflow, "queued");
+        try (var c = dataSource.getConnection();
+                var update =
+                        c.prepareStatement(
+                                "UPDATE durque.buckets SET tokens = 0, updated_at = ? WHERE name = ?")) {
+            update.setTimestamp(1, Timestamp.from(at));
+            update.setString(2, workflow.name());
+            update.executeUpdate();
+        }
+    }
+
     // Simulate a worker that vanished at acquisition, without depending on a race with the clock.
     private void expire(Lease lease) throws SQLException {
         try (var c = dataSource.getConnection();
