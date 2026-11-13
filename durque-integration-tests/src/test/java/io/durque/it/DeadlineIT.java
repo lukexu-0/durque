@@ -114,6 +114,35 @@ class DeadlineIT extends PostgresIT {
         }
     }
 
+    @Test
+    void oneEmptyClaimCannotLeaveAnotherAbandonedLeaseAsleepUntilTheNextPoll() throws SQLException {
+        var terminal = workflow("terminal", work().retry(1, Duration.ZERO));
+        var retryable = workflow("recoverable", work().retry(2, Duration.ZERO));
+        var engine = new Durque(dataSource, List.of(terminal, retryable));
+        var failed = submit(engine, terminal, "abandoned");
+        var first = engine.claim("gone", LEASE).orElseThrow();
+        var recovered = submit(engine, retryable, "abandoned");
+        var second = engine.claim("gone", LEASE).orElseThrow();
+        expire(first);
+        expire(second);
+
+        var config =
+                new WorkerConfig(
+                        "recover",
+                        1,
+                        1,
+                        Duration.ofSeconds(5),
+                        Duration.ofMinutes(1),
+                        Duration.ofSeconds(1));
+        try (Worker _ = engine.start(config)) {
+            await().atMost(Duration.ofSeconds(5))
+                    .until(() ->
+                            engine.find(recovered).orElseThrow().status() == RunStatus.SUCCEEDED);
+        }
+        assertThat(engine.find(failed).orElseThrow().status()).isEqualTo(RunStatus.FAILED);
+        assertThat(engine.find(recovered).orElseThrow().steps().get("work").attempt()).isEqualTo(2);
+    }
+
     // Simulate a worker that vanished at acquisition, without depending on a race with the clock.
     private void expire(Lease lease) throws SQLException {
         try (var c = dataSource.getConnection();
