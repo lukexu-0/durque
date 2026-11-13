@@ -218,7 +218,8 @@ class DispatchIT extends PostgresIT {
                         "not-the-owner",
                         false,
                         false,
-                        active.expiresAt());
+                        active.expiresAt(),
+                        active.traceParent());
         assertThat(engine.heartbeat(impostor, LEASE)).isFalse();
         assertThat(engine.heartbeat(active, LEASE.plusMinutes(1))).isTrue();
         assertThat(engine.nextDeadline().orElseThrow()).isAfter(active.expiresAt());
