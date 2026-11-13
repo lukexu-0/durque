@@ -72,6 +72,22 @@ class DeadlineIT extends PostgresIT {
         assertThat(engine.nextDeadline()).contains(due);
     }
 
+    @Test
+    void aHedgeCanOnlyWakeTheWorkerWithALivePrimaryAndAFreeSlot() throws SQLException {
+        var interval = Duration.ofSeconds(10);
+        var workflow = workflow("hedge-deadline", work().speculateAfter(interval));
+        var engine = new Durque(dataSource, List.of(workflow));
+        engine.configureTenant(workflow.name(), new TenantPolicy(1, 1));
+        submit(engine, workflow, "hedge");
+        var primary = engine.claim("primary", LEASE).orElseThrow();
+        assertThat(engine.nextDeadline()).contains(primary.expiresAt());
+        engine.configureTenant(workflow.name(), new TenantPolicy(1, 2));
+        var start = primary.expiresAt().minus(LEASE);
+        assertThat(engine.nextDeadline()).contains(start.plus(interval));
+        expire(primary);
+        assertThat(engine.nextDeadline()).contains(start);
+    }
+
     // Simulate a worker that vanished at acquisition, without depending on a race with the clock.
     private void expire(Lease lease) throws SQLException {
         try (var c = dataSource.getConnection();
