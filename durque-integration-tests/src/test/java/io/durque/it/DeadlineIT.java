@@ -54,6 +54,24 @@ class DeadlineIT extends PostgresIT {
         assertThat(engine.nextDeadline()).contains(lease.expiresAt());
     }
 
+    @Test
+    void missingBucketsAndOtherCatalogsCannotHideADelayedJob() {
+        var other = workflow("unrelated", work());
+        var legacy = new Durque(dataSource, List.of(other));
+        submit(legacy, other, "running");
+        legacy.claim("legacy", LEASE).orElseThrow();
+        submit(legacy, other, "ready");
+
+        var gated = workflow("unconfigured", work().bucket("pending"));
+        var timer = workflow("precise", work().delay(Duration.ofMillis(3_600_007)));
+        var engine = new Durque(dataSource, List.of(gated, timer));
+        submit(engine, gated, "gated");
+        assertThat(engine.nextDeadline()).isEmpty();
+        var id = submit(engine, timer, "later");
+        var due = engine.find(id).orElseThrow().steps().get("work").dueAt();
+        assertThat(engine.nextDeadline()).contains(due);
+    }
+
     // Simulate a worker that vanished at acquisition, without depending on a race with the clock.
     private void expire(Lease lease) throws SQLException {
         try (var c = dataSource.getConnection();
