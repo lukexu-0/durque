@@ -24,4 +24,15 @@ import org.junit.jupiter.api.Test;
 
 class DeadlineIT extends PostgresIT {
     private static final Duration LEASE = Duration.ofMinutes(2);
+
+    // Simulate a worker that vanished at acquisition, without depending on a race with the clock.
+    private void expire(Lease lease) throws SQLException {
+        try (var c = dataSource.getConnection();
+                var update =
+                        c.prepareStatement(
+                                "UPDATE durque.attempts SET expires_at = started_at WHERE fence = ?")) {
+            update.setLong(1, lease.fence());
+            update.executeUpdate();
+        }
+    }
 }
