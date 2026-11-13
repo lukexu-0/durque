@@ -25,6 +25,20 @@ import org.junit.jupiter.api.Test;
 class DeadlineIT extends PostgresIT {
     private static final Duration LEASE = Duration.ofMinutes(2);
 
+    @Test
+    void deadlinesRetainTheStoredInstantEvenAfterWorkOrReconciliationIsDue() throws SQLException {
+        var workflow = workflow("deadline", work());
+        var engine = new Durque(dataSource, List.of(workflow));
+        var id = submit(engine, workflow, "now");
+        var ready = engine.find(id).orElseThrow().steps().get("work").dueAt();
+        assertThat(engine.nextDeadline()).contains(ready);
+
+        var lease = engine.claim("gone", LEASE).orElseThrow();
+        assertThat(engine.nextDeadline()).contains(lease.expiresAt());
+        expire(lease);
+        assertThat(engine.nextDeadline()).contains(lease.expiresAt().minus(LEASE));
+    }
+
     // Simulate a worker that vanished at acquisition, without depending on a race with the clock.
     private void expire(Lease lease) throws SQLException {
         try (var c = dataSource.getConnection();
