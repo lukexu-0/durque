@@ -43,4 +43,8 @@ class DeadlineIT extends PostgresIT {
     private static Step.Builder work() {
         return Step.named("work", context -> StepResult.complete("done"));
     }
+
+    private static UUID submit(Durque engine, Workflow workflow, String key) {
+        return engine.submit(new Submission(workflow.name(), workflow.name(), 1, key, ""));
+    }
 }
