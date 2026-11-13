@@ -1,0 +1,27 @@
+package io.durque.it;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.awaitility.Awaitility.await;
+
+import io.durque.BucketPolicy;
+import io.durque.RunStatus;
+import io.durque.Step;
+import io.durque.StepResult;
+import io.durque.Submission;
+import io.durque.TenantPolicy;
+import io.durque.Worker;
+import io.durque.WorkerConfig;
+import io.durque.Workflow;
+import io.durque.postgres.Durque;
+import io.durque.postgres.Lease;
+import java.sql.SQLException;
+import java.sql.Timestamp;
+import java.time.Duration;
+import java.time.Instant;
+import java.util.List;
+import java.util.UUID;
+import org.junit.jupiter.api.Test;
+
+class DeadlineIT extends PostgresIT {
+    private static final Duration LEASE = Duration.ofMinutes(2);
+}
