@@ -88,6 +88,18 @@ class DeadlineIT extends PostgresIT {
         assertThat(engine.nextDeadline()).contains(start);
     }
 
+    @Test
+    void refillRoundsUpToTheFirstEligibleDatabaseMicrosecond() throws SQLException {
+        var slow = workflow("third", work().bucket("third"));
+        var fast = workflow("instant", work().bucket("instant"));
+        var engine = new Durque(dataSource, List.of(slow, fast));
+        var at = Instant.parse("2100-01-01T00:00:00.123456Z");
+        deplete(engine, slow, 3, at);
+        assertThat(engine.nextDeadline()).contains(at.plusNanos(333_334_000));
+        deplete(engine, fast, Double.MAX_VALUE, at);
+        assertThat(engine.nextDeadline()).contains(at.plusNanos(1_000));
+    }
+
     private void deplete(Durque engine, Workflow workflow, double rate, Instant at)
             throws SQLException {
         engine.configureBucket(workflow.name(), new BucketPolicy(1, rate));
