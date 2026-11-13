@@ -39,6 +39,21 @@ class DeadlineIT extends PostgresIT {
         assertThat(engine.nextDeadline()).contains(lease.expiresAt().minus(LEASE));
     }
 
+    @Test
+    void anotherCatalogsLeaseCanHoldTheLastSlotForReadyWork() {
+        var old = workflow("old", work());
+        var current = workflow("current", work());
+        var legacy = new Durque(dataSource, List.of(old));
+        legacy.configureTenant(old.name(), new TenantPolicy(1, 1));
+        submit(legacy, old, "running");
+        var lease = legacy.claim("old", LEASE).orElseThrow();
+
+        var engine = new Durque(dataSource, List.of(current));
+        assertThat(engine.nextDeadline()).isEmpty();
+        engine.submit(new Submission(old.name(), current.name(), 1, "waiting", ""));
+        assertThat(engine.nextDeadline()).contains(lease.expiresAt());
+    }
+
     // Simulate a worker that vanished at acquisition, without depending on a race with the clock.
     private void expire(Lease lease) throws SQLException {
         try (var c = dataSource.getConnection();
