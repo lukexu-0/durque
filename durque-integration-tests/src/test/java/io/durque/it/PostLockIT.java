@@ -29,4 +29,15 @@ class PostLockIT extends PostgresIT {
         CHECKPOINT,
         FAIL
     }
+
+    private static void awaitCondition(Statement sql, String query) {
+        await().pollInSameThread()
+                .pollInterval(Duration.ofMillis(10))
+                .atMost(5, SECONDS)
+                .until(() -> {
+                    try (var row = sql.executeQuery(query)) {
+                        return row.next() && row.getBoolean(1);
+                    }
+                });
+    }
 }
