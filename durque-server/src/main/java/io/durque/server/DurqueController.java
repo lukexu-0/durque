@@ -6,6 +6,7 @@ import io.durque.RunView;
 import io.durque.Submission;
 import io.durque.TenantPolicy;
 import io.durque.postgres.Durque;
+import io.durque.spring.DurqueClient;
 import java.net.URI;
 import java.util.List;
 import java.util.NoSuchElementException;
@@ -27,14 +28,16 @@ import org.springframework.web.bind.annotation.RestController;
 @ConditionalOnBooleanProperty(name = "durque.api.enabled", matchIfMissing = true)
 final class DurqueController {
     private final Durque engine;
+    private final DurqueClient client;
 
-    DurqueController(Durque engine) {
+    DurqueController(Durque engine, DurqueClient client) {
         this.engine = engine;
+        this.client = client;
     }
 
     @PostMapping("/runs")
     ResponseEntity<AcceptedRun> submit(@RequestBody Submission submission) {
-        return accepted(engine.submit(submission));
+        return accepted(client.submit(submission));
     }
 
     @GetMapping("/runs/{id}")
