@@ -11,4 +11,6 @@ structure Head where
   cost : Nat
   positive : 0 < weight
   bounded : cost ≤ 100
+
+def Head.credit (h : Head) := if h.deficit = 0 then h.weight else h.deficit
 end Durque.Admission
