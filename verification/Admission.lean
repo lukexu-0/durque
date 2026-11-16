@@ -25,4 +25,8 @@ theorem jump (h : Head) (n : Nat) : h.visit n = h.credit + n * h.weight := by
   induction n with
   | zero => simp [Head.visit]
   | succ n ih => rw [Head.visit, ih, Nat.succ_mul, Nat.add_assoc]
+
+theorem affordable (h : Head) (n : Nat) : h.cost ≤ h.visit n ↔ h.need ≤ n := by
+  rw [jump, Head.need, ← Nat.le_mul_iff_le_left h.positive]
+  omega
 end Durque.Admission
