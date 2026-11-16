@@ -15,4 +15,9 @@ structure Head where
 def Head.credit (h : Head) := if h.deficit = 0 then h.weight else h.deficit
 
 def Head.need (h : Head) := (h.cost - h.credit + h.weight - 1) / h.weight
+
+-- Reference recurrence: visit zero uses current credit; each miss earns one quantum.
+def Head.visit (h : Head) : Nat → Nat
+  | 0 => h.credit
+  | n + 1 => h.visit n + h.weight
 end Durque.Admission
