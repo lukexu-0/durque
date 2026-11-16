@@ -62,4 +62,14 @@ theorem firstAffordable (pre : List Head) (w : Head) (post : List Head) (n : Nat
 theorem exactDebit (h : Head) :
     h.credit + h.need * h.weight - h.cost + h.cost = h.visit h.need := by
   rw [← jump, Nat.sub_add_cancel ((affordable h _).mpr (Nat.le_refl _))]
+
+theorem boundedService (h : Head) :
+    h.need < 100 ∧ h.cost ≤ h.visit h.need ∧ (∀ k < h.need, h.visit k < h.cost) := by
+  refine ⟨?_, (affordable h _).mpr (Nat.le_refl _), fun k hk => (miss h k).mpr hk⟩
+  suffices h.need ≤ 99 by omega
+  rw [← affordable, jump]
+  have hw := h.positive
+  have hc := h.bounded
+  unfold Head.credit
+  split <;> omega
 end Durque.Admission
