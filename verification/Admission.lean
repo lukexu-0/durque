@@ -79,4 +79,8 @@ theorem boundedService (h : Head) :
 structure Slots where
   live : Nat
   cap : Nat
+
+inductive Event where
+  | claim | renew | failedStart | retire | policy (cap : Nat)
+  deriving DecidableEq
 end Durque.Admission
