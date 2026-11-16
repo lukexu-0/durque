@@ -1,0 +1,14 @@
+import Std
+
+namespace Durque.Admission
+
+-- DispatchQueue.HEADS, next and settlePeers. A fixed eligible
+-- head keeps its weight, cost and accumulated credit until served. Visits, not polls
+-- or wall time, count: locks, changing eligibility and failed starts need not progress.
+structure Head where
+  deficit : Nat
+  weight : Nat
+  cost : Nat
+  positive : 0 < weight
+  bounded : cost ≤ 100
+end Durque.Admission
