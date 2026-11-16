@@ -83,4 +83,15 @@ structure Slots where
 inductive Event where
   | claim | renew | failedStart | retire | policy (cap : Nat)
   deriving DecidableEq
+
+inductive Trace (start : Slots) : List Event → Slots → Prop where
+  | init : Trace start [] start
+  | claim {es s} : Trace start es s → s.live < s.cap →
+      Trace start (.claim :: es) {s with live := s.live + 1}
+  | renew {es s} : Trace start es s → 0 < s.live → Trace start (.renew :: es) s
+  | rollback {es s} : Trace start es s → Trace start (.failedStart :: es) s
+  | retire {es s} : Trace start es s → 0 < s.live →
+      Trace start (.retire :: es) {s with live := s.live - 1}
+  | policy {es s} (cap : Nat) : Trace start es s →
+      Trace start (.policy cap :: es) {s with cap := cap}
 end Durque.Admission
