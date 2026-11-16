@@ -94,4 +94,9 @@ inductive Trace (start : Slots) : List Event → Slots → Prop where
       Trace start (.retire :: es) {s with live := s.live - 1}
   | policy {es s} (cap : Nat) : Trace start es s →
       Trace start (.policy cap :: es) {s with cap := cap}
+
+-- Lowering the cap need not cancel leases. Even then the next successful claim
+-- must fit the current cap, not merely a previously observed higher cap.
+theorem claimFits {start es s} (t : Trace start (.claim :: es) s) : s.live ≤ s.cap := by
+  cases t with | claim _ room => exact room
 end Durque.Admission
