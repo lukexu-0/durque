@@ -2,6 +2,7 @@ package io.durque.it;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.assertj.core.api.Assertions.tuple;
 import static org.awaitility.Awaitility.await;
 
 import com.zaxxer.hikari.HikariDataSource;
@@ -30,6 +31,7 @@ import java.time.Duration;
 import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
 import org.flywaydb.core.Flyway;
 import org.flywaydb.core.api.migration.BaseJavaMigration;
 import org.flywaydb.core.api.migration.Context;
@@ -139,6 +141,7 @@ class SpringIT extends PostgresIT {
     void managedWorkerMeasuresRealRetriesAndScopesTheOpenTelemetrySpanToTheHandler() {
         var entered = new CountDownLatch(1);
         var release = new CountDownLatch(1);
+        var failedSpanId = new AtomicReference<String>();
         var workflow =
                 Workflow.builder("report", 1)
                         .step(
@@ -146,6 +149,10 @@ class SpringIT extends PostgresIT {
                                                 "render",
                                                 context -> {
                                                     if (context.attempt() == 1) {
+                                                        failedSpanId.set(
+                                                                Span.current()
+                                                                        .getSpanContext()
+                                                                        .getSpanId());
                                                         throw new IllegalStateException(
                                                                 "retry once");
                                                     }
@@ -233,17 +240,30 @@ class SpringIT extends PostgresIT {
                             assertThat(timer.count()).isOne();
                             assertThat(timer.getId().getTags()).hasSize(5);
                         }
-                        var spanId = engine.find(id).orElseThrow().steps().get("render").output();
-                        assertThat(exporter.getFinishedSpanItems())
-                                .filteredOn(span -> span.getSpanId().equals(spanId))
-                                .singleElement()
-                                .satisfies(span -> {
-                                    assertThat(span.getName()).isEqualTo("durque.attempt");
-                                    assertThat(
-                                                    span.getAttributes()
-                                                            .get(AttributeKey.stringKey("outcome")))
-                                            .isEqualTo("succeeded");
-                                });
+                        var succeededSpanId =
+                                engine.find(id).orElseThrow().steps().get("render").output();
+                        var spans = exporter.getFinishedSpanItems();
+                        var submit =
+                                spans.stream()
+                                        .filter(span -> span.getName().equals("durque.submit"))
+                                        .findFirst()
+                                        .orElseThrow();
+                        assertThat(spans)
+                                .filteredOn(span -> span.getName().equals("durque.attempt"))
+                                .allSatisfy(span -> {
+                                    assertThat(span.getTraceId()).isEqualTo(submit.getTraceId());
+                                    assertThat(span.getParentSpanId())
+                                            .isEqualTo(submit.getSpanId());
+                                    assertThat(span.getParentSpanContext().isRemote()).isTrue();
+                                })
+                                .extracting(
+                                        SpanData::getSpanId,
+                                        span ->
+                                                span.getAttributes()
+                                                        .get(AttributeKey.stringKey("outcome")))
+                                .containsExactlyInAnyOrder(
+                                        tuple(failedSpanId.get(), "failed"),
+                                        tuple(succeededSpanId, "succeeded"));
                     });
         }
     }
