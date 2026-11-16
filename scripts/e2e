@@ -11,13 +11,25 @@ import tempfile
 import time
 import uuid
 from contextlib import closing, contextmanager
-from http.client import HTTPConnection
+from http.client import HTTPConnection, HTTPException
 from pathlib import Path
 from urllib.parse import urlsplit
 
 
 JAR = Path(__file__).resolve().parents[1] / "durque-server/target/durque-server.jar"
 RUNS = "/api/v1/runs"
+interrupted = None
+
+
+def interrupt(signum, _frame):
+    # Defer cancellation so a signal cannot strand a JVM during Popen or cleanup.
+    global interrupted
+    interrupted = signum
+
+
+def check_interrupted():
+    if interrupted is not None:
+        raise SystemExit(128 + interrupted)
 
 
 def expect(actual, expected, label):
@@ -28,6 +40,7 @@ def expect(actual, expected, label):
 def poll(label, seconds=30):
     deadline = time.monotonic() + seconds
     while time.monotonic() < deadline:
+        check_interrupted()
         yield
         time.sleep(0.1)
     raise TimeoutError(f"Timed out waiting for {label}")
@@ -56,63 +69,94 @@ def database():
         sql(f"DROP DATABASE {name} WITH (FORCE)")
 
 
-def request(port, path, body=None, status=200, method=None):
-    method = method or ("GET" if body is None else "POST")
+def exchange(port, path, method="GET", body=None):
+    check_interrupted()
     payload = None if body is None else json.dumps(body).encode()
     with closing(HTTPConnection("127.0.0.1", port, timeout=5)) as http:
         http.request(method, path, payload, {"Content-Type": "application/json"})
         response = http.getresponse()
-        text = response.read().decode()
-        if response.status != status:
-            raise AssertionError(f"{method} {path}: expected {status}, got {response.status}: {text}")
-        if status == 204:
-            expect(text, "", f"{path} empty response")
-            return None
-        if path == "/actuator/prometheus":
-            return text
-        result = json.loads(text)
-        if status >= 400:
-            expect(result["status"], status, f"{path} problem status")
-        return result
+        return response.status, response.read().decode()
+
+
+def request(port, path, body=None, status=200, method=None):
+    method = method or ("GET" if body is None else "POST")
+    actual, text = exchange(port, path, method, body)
+    if actual != status:
+        raise AssertionError(f"{method} {path}: expected {status}, got {actual}: {text}")
+    if status == 204:
+        expect(text, "", f"{path} empty response")
+        return None
+    if path == "/actuator/prometheus":
+        return text
+    result = json.loads(text)
+    if status >= 400:
+        expect(result["status"], status, f"{path} problem status")
+    return result
+
+
+def ready(role, process, log):
+    # Let the OS allocate the port atomically, then wait for the HTTP health check.
+    with log.open(encoding="utf-8", errors="replace") as stream:
+        output = ""
+        port = None
+        for _ in poll(f"{role} startup", 60):
+            if process.poll() is not None:
+                raise RuntimeError(f"{role} exited with {process.returncode}")
+            if port is None:
+                output += stream.read()
+                match = re.search(r"Tomcat started on port (\d+)\b", output)
+                if not match:
+                    continue
+                port = int(match[1])
+            try:
+                status, body = exchange(port, "/actuator/health")
+            except (OSError, HTTPException):
+                continue
+            if status == 503:
+                continue
+            expect(status, 200, f"{role} health endpoint")
+            if json.loads(body)["status"] == "UP":
+                return port
 
 
 @contextmanager
-def server(jdbc, worker):
-    env = dict(os.environ, SPRING_DATASOURCE_URL=jdbc,
-               SPRING_DATASOURCE_USERNAME=os.environ["DURQUE_TEST_USER"],
-               SPRING_DATASOURCE_PASSWORD=os.environ["DURQUE_TEST_PASSWORD"],
-               DURQUE_WORKER_ID=worker, DURQUE_WORKER_ENABLED="true",
-               SERVER_ADDRESS="127.0.0.1", SERVER_PORT="0")
+def servers(jdbc, *roles):
+    base = dict(os.environ, SPRING_DATASOURCE_URL=jdbc,
+                SPRING_DATASOURCE_USERNAME=os.environ["DURQUE_TEST_USER"],
+                SPRING_DATASOURCE_PASSWORD=os.environ["DURQUE_TEST_PASSWORD"],
+                SERVER_ADDRESS="127.0.0.1", SERVER_PORT="0")
     java = Path(os.environ["JAVA_HOME"]) / "bin/java"
-    with tempfile.NamedTemporaryFile() as log:
-        process = subprocess.Popen([java, "-jar", JAR], env=env, stdout=log,
-                                   stderr=subprocess.STDOUT, start_new_session=True)
+    children = {}
+    with tempfile.TemporaryDirectory() as directory:
+        logs = {role: Path(directory) / role for role in roles}
         try:
-            # Let the OS allocate the port atomically rather than probing a free port.
-            with open(log.name, encoding="utf-8", errors="replace") as stream:
-                output = ""
-                for _ in poll(f"{worker} startup", 60):
-                    if process.poll() is not None:
-                        raise RuntimeError(f"{worker} exited with {process.returncode}")
-                    output += stream.read()
-                    match = re.search(r"Tomcat started on port (\d+)\b", output)
-                    if match:
-                        port = int(match[1])
-                        break
-            expect(request(port, "/actuator/health")["status"], "UP", f"{worker} health")
-            yield port
-            expect(process.poll(), None, f"{worker} premature exit")
+            # Launch every JVM before waiting on any one of them: migrations race on cold start.
+            # Stay in the wrapper's process group so its cancellation covers the JVMs too.
+            for role in roles:
+                check_interrupted()
+                env = dict(base, DURQUE_WORKER_ID=role,
+                           DURQUE_WORKER_ENABLED="false" if role == "producer" else "true",
+                           DURQUE_API_ENABLED="false" if role == "worker" else "true")
+                with logs[role].open("wb") as log:
+                    children[role] = subprocess.Popen([java, "-jar", JAR], env=env, stdout=log,
+                                                      stderr=subprocess.STDOUT)
+            yield tuple(ready(role, child, logs[role]) for role, child in children.items())
+            for role, child in children.items():
+                expect(child.poll(), None, f"{role} premature exit")
         except BaseException:
-            print(f"{worker} log:", file=sys.stderr)
-            print(Path(log.name).read_text(errors="replace")[-8000:], file=sys.stderr)
+            for role in children:
+                print(f"{role} log:", file=sys.stderr)
+                print(logs[role].read_text(errors="replace")[-8000:], file=sys.stderr)
             raise
         finally:
-            process.terminate()
-            try:
-                process.wait(timeout=10)
-            except subprocess.TimeoutExpired:
-                process.kill()
-                process.wait(timeout=5)
+            for child in children.values():
+                child.terminate()
+            for child in children.values():
+                try:
+                    child.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    child.kill()
+                    child.wait()
 
 
 def submit(port, order, path=RUNS):
@@ -146,51 +190,59 @@ def check_metrics(port, step, compensating):
         for line in metrics.splitlines():
             if line.startswith("durque_attempts_seconds_count{") and all(tag in line for tag in labels):
                 if float(line.split("}", 1)[1].split()[0]) > 0:
-                    return
+                    return metrics
 
 
 def exercise(jdbc, query):
     order = dict(tenant="e2e", workflow="order", version=1, key="delivery", input="order-42")
-    with server(jdbc, "first") as first:
-        request(first, "/api/v1/tenants/e2e", {"weight": 2, "maxInFlight": 3}, 204, "PUT")
-        request(first, "/api/v1/buckets/local", {"capacity": 5, "tokensPerSecond": 2}, 204, "PUT")
-        request(first, "/api/v1/tenants/e2e", {"weight": 0, "maxInFlight": 1}, 400, "PUT")
-        request(first, RUNS, dict(order, key=" "), 400)
-        request(first, f"{RUNS}/{uuid.uuid4()}", status=404)
-        original = submit(first, order)
+    with servers(jdbc, "producer", "worker") as (producer, worker):
+        request(producer, "/api/v1/tenants/e2e", {"weight": 2, "maxInFlight": 3}, 204, "PUT")
+        request(producer, "/api/v1/buckets/local", {"capacity": 5, "tokensPerSecond": 2}, 204, "PUT")
+        request(producer, "/api/v1/tenants/e2e", {"weight": 0, "maxInFlight": 1}, 400, "PUT")
+        request(producer, RUNS, dict(order, key=" "), 400)
+        request(producer, f"{RUNS}/{uuid.uuid4()}", status=404)
+        original = submit(producer, order)
         path = f"{RUNS}/{original}"
-        shipped = completed(first, original, "SUCCEEDED")
+        shipped = completed(producer, original, "SUCCEEDED")
         check_delivery(shipped, "ship", "pickup", "SHIPPED")
+        check_metrics(worker, "ship", False)
+        request(worker, path, status=404)
+        request(worker, RUNS, order, 404)
+        request(worker, "/api/v1/tenants/e2e", {"weight": 2, "maxInFlight": 3}, 404, "PUT")
+        expect(submit(producer, order), original, "live replay")
 
-        declined = submit(first, dict(order, key="declined", input="decline"))
-        compensated = completed(first, declined, "COMPENSATED")
+        declined = submit(producer, dict(order, key="declined", input="decline"))
+        compensated = completed(producer, declined, "COMPENSATED")
         steps = compensated["steps"]
         expect(steps["approve"]["status"], "FAILED", "declined approval")
         expect(steps["reserve"]["status"], "COMPENSATED", "released reservation")
-        check_metrics(first, "reserve", True)
+        check_metrics(worker, "reserve", True)
 
-        with server(jdbc, "second") as second:
-            expect(submit(second, order), original, "cross-node replay")
-            request(second, RUNS, dict(order, input="different"), 409)
-            pickup = submit(second, dict(order, key="collection", input="pickup"))
-            collected = completed(first, pickup, "SUCCEEDED")
-            check_delivery(collected, "pickup", "ship", "READY_FOR_PICKUP")
+        pickup = submit(producer, dict(order, key="collection", input="pickup"))
+        collected = completed(producer, pickup, "SUCCEEDED")
+        check_delivery(collected, "pickup", "ship", "READY_FOR_PICKUP")
+        worker_metrics = check_metrics(worker, "pickup", False)
+        expect("durque_worker_limit" in worker_metrics, True, "worker concurrency gauge")
+        metrics = request(producer, "/actuator/prometheus")
+        for metric in ("durque_worker_limit", "durque_attempts_seconds_count"):
+            expect(metric in metrics, False, f"producer exposed {metric}")
 
-            history = request(second, path + "/history")
-            expect([item["revision"] for item in history],
-                   list(range(1, shipped["revision"] + 1)), "ordered history")
-            initial = request(second, path + "/revisions/1")
-            expect(initial["revision"], 1, "initial revision")
-            expect(initial["status"], "RUNNING", "historical status")
-            expect(initial["steps"]["reserve"]["status"], "READY", "historical reservation")
-            expect(initial["steps"]["confirm"]["status"], "WAITING", "historical confirmation")
+        history = request(producer, path + "/history")
+        expect([item["revision"] for item in history],
+               list(range(1, shipped["revision"] + 1)), "ordered history")
+        initial = request(producer, path + "/revisions/1")
+        expect(initial["revision"], 1, "initial revision")
+        expect(initial["status"], "RUNNING", "historical status")
+        expect(initial["steps"]["reserve"]["status"], "READY", "historical reservation")
+        expect(initial["steps"]["confirm"]["status"], "WAITING", "historical confirmation")
 
     # Both JVMs are gone. Reopen the same database and execute new work from its history.
-    with server(jdbc, "second") as restarted:
+    with servers(jdbc, "combined") as (restarted,):
         expect(request(restarted, path), shipped, "persisted shipment")
         expect(request(restarted, f"{RUNS}/{declined}"), compensated, "persisted compensation")
         expect(request(restarted, f"{RUNS}/{pickup}"), collected, "persisted pickup")
-        expect(submit(restarted, order), original, "replay after restart")
+        expect(submit(restarted, order), original, "cross-node replay after restart")
+        request(restarted, RUNS, dict(order, input="different"), 409)
         fork = submit(restarted, dict(key="fork", revision=1), path + "/forks")
         child = completed(restarted, fork, "SUCCEEDED")
         expect(child["parentId"], original, "fork origin")
@@ -208,13 +260,10 @@ def exercise(jdbc, query):
            "committed business effects")
 
 
-def terminate(signum, _frame):
-    raise SystemExit(128 + signum)
-
-
 if __name__ == "__main__":
-    signal.signal(signal.SIGTERM, terminate)
-    signal.signal(signal.SIGHUP, terminate)
+    for sig in (signal.SIGHUP, signal.SIGINT, signal.SIGTERM):
+        signal.signal(sig, interrupt)
     with database() as (jdbc_url, execute):
         exercise(jdbc_url, execute)
-    print("Durque E2E passed: two JVMs, routing, compensation, history, replay, restart and fork")
+    check_interrupted()
+    print("Durque E2E passed: split producer/worker, routing, compensation, history, replay, restart and fork")
