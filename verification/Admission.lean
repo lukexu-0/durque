@@ -72,4 +72,11 @@ theorem boundedService (h : Head) :
   have hc := h.bounded
   unfold Head.credit
   split <;> omega
+
+-- One tenant, serialized at its row lock with a fresh live-attempt count.
+-- Newest event first. Each physical attempt (including a hedge) consumes a slot;
+-- retirement covers completion, failure or expiry once, not late duplicate reports.
+structure Slots where
+  live : Nat
+  cap : Nat
 end Durque.Admission
