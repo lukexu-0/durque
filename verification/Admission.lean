@@ -32,4 +32,28 @@ theorem affordable (h : Head) (n : Nat) : h.cost ≤ h.visit n ↔ h.need ≤ n 
 
 private theorem miss (h : Head) (n : Nat) : h.visit n < h.cost ↔ n < h.need := by
   rw [← Nat.not_le, affordable, Nat.not_le]
+
+-- A skipped round must be empty for *every* eligible head. Strict comparison
+-- before the winner and non-strict after it encode next's first-minimum tie.
+theorem firstAffordable (pre : List Head) (w : Head) (post : List Head) (n : Nat) :
+    ((∀ k < n, ∀ h ∈ pre ++ w :: post, h.visit k < h.cost) ∧
+      (∀ h ∈ pre, h.visit n < h.cost) ∧ w.cost ≤ w.visit n) ↔
+    (n = w.need ∧ (∀ h ∈ pre, n < h.need) ∧ (∀ h ∈ post, n ≤ h.need)) := by
+  simp only [miss, affordable]
+  constructor
+  · rintro ⟨empty, before, funded⟩
+    have minimal (h : Head) (mem : h ∈ pre ++ w :: post) : n ≤ h.need := by
+      apply Nat.le_of_not_gt
+      intro earlier
+      exact Nat.lt_irrefl _ (empty h.need earlier h mem)
+    exact ⟨Nat.le_antisymm (minimal w (by simp)) funded, before,
+      fun h hm => minimal h (by simp [hm])⟩
+  · rintro ⟨rfl, before, after⟩
+    refine ⟨?_, before, Nat.le_refl _⟩
+    intro k earlier h mem
+    simp only [List.mem_append, List.mem_cons] at mem
+    rcases mem with hm | rfl | hm
+    · exact Nat.lt_trans earlier (before h hm)
+    · exact earlier
+    · exact Nat.lt_of_lt_of_le earlier (after h hm)
 end Durque.Admission
