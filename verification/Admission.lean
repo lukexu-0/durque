@@ -99,4 +99,9 @@ inductive Trace (start : Slots) : List Event → Slots → Prop where
 -- must fit the current cap, not merely a previously observed higher cap.
 theorem claimFits {start es s} (t : Trace start (.claim :: es) s) : s.live ≤ s.cap := by
   cases t with | claim _ room => exact room
+
+theorem slotLedger {start es s} (t : Trace start es s) :
+    s.live + es.count .retire = start.live + es.count .claim ∧
+    (s.live ≤ s.cap ∨ (s.cap = start.cap ∧ s.live ≤ start.live) ∨ .policy s.cap ∈ es) := by
+  induction t <;> simp_all <;> grind
 end Durque.Admission
