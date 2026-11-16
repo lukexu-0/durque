@@ -13,4 +13,6 @@ structure Head where
   bounded : cost ≤ 100
 
 def Head.credit (h : Head) := if h.deficit = 0 then h.weight else h.deficit
+
+def Head.need (h : Head) := (h.cost - h.credit + h.weight - 1) / h.weight
 end Durque.Admission
