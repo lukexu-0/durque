@@ -56,4 +56,10 @@ theorem firstAffordable (pre : List Head) (w : Head) (post : List Head) (n : Nat
     · exact Nat.lt_trans earlier (before h hm)
     · exact earlier
     · exact Nat.lt_of_lt_of_le earlier (after h hm)
+
+-- The jump debits the winner exactly (Nat subtraction cannot hide an overdraft).
+-- Preceding heads instead get visit (n+1), later ones visit n, by jump above.
+theorem exactDebit (h : Head) :
+    h.credit + h.need * h.weight - h.cost + h.cost = h.visit h.need := by
+  rw [← jump, Nat.sub_add_cancel ((affordable h _).mpr (Nat.le_refl _))]
 end Durque.Admission
