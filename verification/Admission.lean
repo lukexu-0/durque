@@ -29,4 +29,7 @@ theorem jump (h : Head) (n : Nat) : h.visit n = h.credit + n * h.weight := by
 theorem affordable (h : Head) (n : Nat) : h.cost ≤ h.visit n ↔ h.need ≤ n := by
   rw [jump, Head.need, ← Nat.le_mul_iff_le_left h.positive]
   omega
+
+private theorem miss (h : Head) (n : Nat) : h.visit n < h.cost ↔ n < h.need := by
+  rw [← Nat.not_le, affordable, Nat.not_le]
 end Durque.Admission
