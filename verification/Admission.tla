@@ -75,4 +75,9 @@ Refresh ==
     /\ turn \in Jobs /\ fresh = Unread
     /\ fresh' = Used
     /\ UNCHANGED <<quota, now, due, pulse, first, turn, pending>>
+
+Start ==
+    /\ fresh # Unread /\ fresh < quota /\ pending = 0
+    /\ pending' = now + 2
+    /\ UNCHANGED <<quota, now, due, pulse, first, turn, fresh>>
 =============================================================================
