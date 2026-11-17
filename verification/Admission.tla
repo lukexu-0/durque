@@ -28,4 +28,12 @@ Init ==
     /\ turn = 0
     /\ fresh = Unread
     /\ pending = 0
+
+\* Dispatch.heartbeat: SHARE precedes FOR UPDATE and the clock sample.
+\* Disabling SHARE leaves the attempt row lock and expiry test intact.
+BeginPulse(t) ==
+    /\ due[t] > 0 /\ pulse[t] = 0
+    /\ ~LockRenewals \/ turn = 0
+    /\ pulse' = [pulse EXCEPT ![t] = 1]
+    /\ UNCHANGED <<quota, now, due, first, turn, fresh, pending>>
 =============================================================================
