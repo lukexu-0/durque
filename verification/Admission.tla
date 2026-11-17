@@ -8,4 +8,7 @@ CONSTANT LockRenewals
 Tasks == 1..4
 Jobs == 3..4
 Ready == -1
+Unread == -1
+
+VARIABLES quota, now, due, pulse, first, turn, fresh, pending
 =============================================================================
