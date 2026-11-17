@@ -47,4 +47,11 @@ CommitPulse(t) ==
     /\ due' = [due EXCEPT ![t] = pulse[t]]
     /\ pulse' = [pulse EXCEPT ![t] = 0]
     /\ UNCHANGED <<quota, now, first, turn, fresh, pending>>
+
+\* Live completion and expired reconciliation both retire the row. Neither
+\* can race past a pending attempt UPDATE; another task can still finish.
+Retire(t) ==
+    /\ due[t] > 0 /\ pulse[t] < 2
+    /\ due' = [due EXCEPT ![t] = 0]
+    /\ UNCHANGED <<quota, now, pulse, first, turn, fresh, pending>>
 =============================================================================
