@@ -18,4 +18,14 @@ vars == <<quota, now, due, pulse, first, turn, fresh, pending>>
 \* uncommitted new deadline (>= 2). A pending UPDATE holds that attempt row.
 Used == Cardinality({t \in Tasks : due[t] > now})
 Readers == IF LockRenewals THEN {t \in Tasks : pulse[t] # 0} ELSE {}
+
+Init ==
+    /\ quota \in 1..2
+    /\ now = 0
+    /\ due = [t \in Tasks |-> IF t \in Jobs THEN Ready ELSE IF t <= quota THEN 1 ELSE 0]
+    /\ pulse = [t \in Tasks |-> 0]
+    /\ first = [j \in Jobs |-> Unread]
+    /\ turn = 0
+    /\ fresh = Unread
+    /\ pending = 0
 =============================================================================
