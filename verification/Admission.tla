@@ -99,4 +99,7 @@ Next ==
     \/ Tick
     \/ /\ \A t \in Tasks : due[t] = 0 /\ pulse[t] = 0
        /\ UNCHANGED vars
+
+QuotaRespected == Used <= quota
+ExclusiveTurn == turn = 0 \/ Readers = {}
 =============================================================================
