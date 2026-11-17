@@ -102,4 +102,6 @@ Next ==
 
 QuotaRespected == Used <= quota
 ExclusiveTurn == turn = 0 \/ Readers = {}
+\* Before an insertion commits, no new occupant may invalidate its quota read.
+SnapshotSound == fresh = Unread \/ Used <= fresh
 =============================================================================
