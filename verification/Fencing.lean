@@ -10,4 +10,12 @@ namespace Durque.Fencing
 structure Policy where
   scope : Nat
   speculative : Bool -- false also for compensation
+
+structure Key where
+  scope : Nat
+  worker : Nat
+  attempt : Nat
+  fence : Nat
+  hedge : Bool
+  deriving DecidableEq
 end Durque.Fencing
