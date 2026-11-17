@@ -12,4 +12,9 @@ Unread == -1
 
 VARIABLES quota, now, due, pulse, first, turn, fresh, pending
 vars == <<quota, now, due, pulse, first, turn, fresh, pending>>
+
+\* due is committed: Ready, retired (0), or ACTIVE with a positive deadline.
+\* pulse is private to each owner: idle (0), before row update (1), or the
+\* uncommitted new deadline (>= 2). A pending UPDATE holds that attempt row.
+Used == Cardinality({t \in Tasks : due[t] > now})
 =============================================================================
