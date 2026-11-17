@@ -6,4 +6,6 @@ EXTENDS Integers, FiniteSets
 \* catalog. Each task has one attempt. Time is monotone; leases last two ticks.
 CONSTANT LockRenewals
 Tasks == 1..4
+Jobs == 3..4
+Ready == -1
 =============================================================================
