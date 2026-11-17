@@ -36,4 +36,9 @@ BeginPulse(t) ==
     /\ ~LockRenewals \/ turn = 0
     /\ pulse' = [pulse EXCEPT ![t] = 1]
     /\ UNCHANGED <<quota, now, due, first, turn, fresh, pending>>
+
+UpdatePulse(t) ==
+    /\ pulse[t] = 1
+    /\ pulse' = [pulse EXCEPT ![t] = IF due[t] > now THEN now + 2 ELSE 0]
+    /\ UNCHANGED <<quota, now, due, first, turn, fresh, pending>>
 =============================================================================
