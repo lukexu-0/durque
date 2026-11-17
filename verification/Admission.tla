@@ -80,4 +80,11 @@ Start ==
     /\ fresh # Unread /\ fresh < quota /\ pending = 0
     /\ pending' = now + 2
     /\ UNCHANGED <<quota, now, due, pulse, first, turn, fresh>>
+
+EndTurn ==
+    /\ pending > 0 \/ fresh >= quota
+    /\ due' = IF pending > 0 THEN [due EXCEPT ![turn] = pending] ELSE due
+    /\ first' = [first EXCEPT ![turn] = Unread]
+    /\ turn' = 0 /\ fresh' = Unread /\ pending' = 0
+    /\ UNCHANGED <<quota, now, pulse>>
 =============================================================================
