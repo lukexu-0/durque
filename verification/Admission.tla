@@ -61,4 +61,11 @@ Observe(j) ==
     /\ due[j] = Ready /\ first[j] = Unread /\ Used < quota
     /\ first' = [first EXCEPT ![j] = Used]
     /\ UNCHANGED <<quota, now, due, pulse, turn, fresh, pending>>
+
+TryTurn(j) ==
+    /\ first[j] # Unread /\ turn # j
+    /\ IF turn = 0 /\ Readers = {}
+       THEN /\ turn' = j /\ UNCHANGED first
+       ELSE /\ first' = [first EXCEPT ![j] = Unread] /\ UNCHANGED turn
+    /\ UNCHANGED <<quota, now, due, pulse, fresh, pending>>
 =============================================================================
