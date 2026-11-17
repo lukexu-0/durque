@@ -68,4 +68,11 @@ TryTurn(j) ==
        THEN /\ turn' = j /\ UNCHANGED first
        ELSE /\ first' = [first EXCEPT ![j] = Unread] /\ UNCHANGED turn
     /\ UNCHANGED <<quota, now, due, pulse, fresh, pending>>
+
+\* Dispatch.start: new READ COMMITTED statement, tenant-wide
+\* count, even for catalogs this dispatcher cannot service or reconcile.
+Refresh ==
+    /\ turn \in Jobs /\ fresh = Unread
+    /\ fresh' = Used
+    /\ UNCHANGED <<quota, now, due, pulse, first, turn, pending>>
 =============================================================================
