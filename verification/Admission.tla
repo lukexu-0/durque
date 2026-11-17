@@ -41,4 +41,10 @@ UpdatePulse(t) ==
     /\ pulse[t] = 1
     /\ pulse' = [pulse EXCEPT ![t] = IF due[t] > now THEN now + 2 ELSE 0]
     /\ UNCHANGED <<quota, now, due, first, turn, fresh, pending>>
+
+CommitPulse(t) ==
+    /\ pulse[t] >= 2
+    /\ due' = [due EXCEPT ![t] = pulse[t]]
+    /\ pulse' = [pulse EXCEPT ![t] = 0]
+    /\ UNCHANGED <<quota, now, first, turn, fresh, pending>>
 =============================================================================
