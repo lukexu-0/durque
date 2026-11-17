@@ -17,4 +17,5 @@ vars == <<quota, now, due, pulse, first, turn, fresh, pending>>
 \* pulse is private to each owner: idle (0), before row update (1), or the
 \* uncommitted new deadline (>= 2). A pending UPDATE holds that attempt row.
 Used == Cardinality({t \in Tasks : due[t] > now})
+Readers == IF LockRenewals THEN {t \in Tasks : pulse[t] # 0} ELSE {}
 =============================================================================
