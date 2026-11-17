@@ -54,4 +54,11 @@ Retire(t) ==
     /\ due[t] > 0 /\ pulse[t] < 2
     /\ due' = [due EXCEPT ![t] = 0]
     /\ UNCHANGED <<quota, now, pulse, first, turn, fresh, pending>>
+
+\* DispatchQueue.HEADS: materialize the priority snapshot before
+\* trying FOR NO KEY UPDATE SKIP LOCKED. A busy observer drops its sample.
+Observe(j) ==
+    /\ due[j] = Ready /\ first[j] = Unread /\ Used < quota
+    /\ first' = [first EXCEPT ![j] = Used]
+    /\ UNCHANGED <<quota, now, due, pulse, turn, fresh, pending>>
 =============================================================================
