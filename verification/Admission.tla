@@ -87,4 +87,8 @@ EndTurn ==
     /\ first' = [first EXCEPT ![turn] = Unread]
     /\ turn' = 0 /\ fresh' = Unread /\ pending' = 0
     /\ UNCHANGED <<quota, now, pulse>>
+
+Tick ==
+    /\ now < 2 /\ now' = now + 1
+    /\ UNCHANGED <<quota, due, pulse, first, turn, fresh, pending>>
 =============================================================================
