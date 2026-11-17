@@ -11,4 +11,5 @@ Ready == -1
 Unread == -1
 
 VARIABLES quota, now, due, pulse, first, turn, fresh, pending
+vars == <<quota, now, due, pulse, first, turn, fresh, pending>>
 =============================================================================
