@@ -91,4 +91,12 @@ EndTurn ==
 Tick ==
     /\ now < 2 /\ now' = now + 1
     /\ UNCHANGED <<quota, due, pulse, first, turn, fresh, pending>>
+
+Next ==
+    \/ \E j \in Jobs : Observe(j) \/ TryTurn(j)
+    \/ Refresh \/ Start \/ EndTurn
+    \/ \E t \in Tasks : BeginPulse(t) \/ UpdatePulse(t) \/ CommitPulse(t) \/ Retire(t)
+    \/ Tick
+    \/ /\ \A t \in Tasks : due[t] = 0 /\ pulse[t] = 0
+       /\ UNCHANGED vars
 =============================================================================
