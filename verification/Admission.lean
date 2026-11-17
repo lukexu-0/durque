@@ -104,4 +104,29 @@ theorem slotLedger {start es s} (t : Trace start es s) :
     s.live + es.count .retire = start.live + es.count .claim ∧
     (s.live ≤ s.cap ∨ (s.cap = start.cap ∧ s.live ≤ start.live) ∨ .policy s.cap ∈ es) := by
   induction t <;> simp_all <;> grind
+
+-- Dispatch.reserve / bucket reconfiguration, abstract exact fixed-point units.
+-- One time tick earns oldRate units. Assumes integral scaled units at the selected
+-- decimal precision and database times increasing in whole microseconds.
+-- Charge zero for a policy update, one scaled token for a committed reservation.
+theorem bucketBudget (balance oldCap newCap oldRate last now charge : Nat)
+    (paid : charge ≤ min newCap (min oldCap (balance + (now - last) * oldRate))) :
+    let next := min newCap (min oldCap (balance + (now - last) * oldRate)) - charge
+    next + charge ≤ min newCap oldCap ∧
+    next + charge ≤ balance + (max last now - last) * oldRate ∧
+    (now ≤ last → next + charge ≤ balance) := by
+  dsimp only
+  rw [Nat.sub_add_cancel paid, show max last now - last = now - last by omega]
+  refine ⟨by omega, by omega, ?_⟩
+  intro back
+  rw [Nat.sub_eq_zero_of_le back, Nat.zero_mul, Nat.add_zero]
+  omega
+
+#print axioms firstAffordable
+#print axioms exactDebit
+#print axioms boundedService
+#print axioms claimFits
+#print axioms slotLedger
+#print axioms bucketBudget
+
 end Durque.Admission
