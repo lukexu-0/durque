@@ -84,4 +84,15 @@ variable {p : Policy} {s t u v : State} {k key : Key} {now later output token : 
 theorem postLock (h : Tx p s (.accepted k now op) t) :
     ∃ deadline, s.active k = some deadline ∧ now < deadline := by
   cases h <;> simp [State.check] at * <;> grind
+
+-- Every active delivery is from this binding and round, including a surviving
+-- sibling after failure. Its fence is covered by the no-reuse bound below.
+theorem issued (trace : Trace p {} s) {d : Nat} (active : s.active k = some d) :
+    k.scope = p.scope ∧ k.attempt = s.round ∧ k.fence ≤ s.high := by
+  induction trace generalizing d with
+  | refl => contradiction
+  | snoc _ step ih =>
+    cases step
+    case idle => exact ih active
+    all_goals simp [State.issue, State.set, State.close, State.check] at * <;> grind
 end Durque.Fencing
