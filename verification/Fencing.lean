@@ -95,4 +95,9 @@ theorem issued (trace : Trace p {} s) {d : Nat} (active : s.active k = some d) :
     cases step
     case idle => exact ih active
     all_goals simp [State.issue, State.set, State.close, State.check] at * <;> grind
+
+-- In particular, a long wait can invalidate the very same row, even with no update.
+example : let key := Key.mk 0 1 1 1 false
+          let db := ({} : State).issue ⟨0, false⟩ 1 5 false
+          db.check key 4 = some 5 ∧ db.check key 5 = none := by decide
 end Durque.Fencing
