@@ -143,4 +143,19 @@ theorem preserves (trace : Trace p s t) : Preserves s t := by
     exact ⟨Nat.le_trans ih.high next.high,
       fun k le h => next.gone k (Nat.le_trans le ih.high) (ih.gone k le h),
       fun x h => next.saved x (ih.saved x h)⟩
+
+theorem oncePerToken (first : Tx p s (.accepted k now (.save token)) t)
+    (between : Trace p t u) : ¬ Tx p u (.accepted key later (.save token)) v := by
+  cases first
+  have kept := (preserves between).saved token (by simp)
+  intro second
+  cases second
+  contradiction
+
+#print axioms postLock
+#print axioms issued
+#print axioms oneWinner
+#print axioms preserves
+#print axioms oncePerToken
+
 end Durque.Fencing
