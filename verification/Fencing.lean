@@ -18,4 +18,8 @@ structure Key where
   fence : Nat
   hedge : Bool
   deriving DecidableEq
+
+inductive Outcome where
+  | success (output : Nat)
+  | stopped -- cancellation or exhaustion
 end Durque.Fencing
