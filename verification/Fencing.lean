@@ -33,4 +33,9 @@ structure State where
 
 def State.set (s : State) (k : Key) (expiry : Option Nat) : State :=
   { s with active := fun other => if other = k then expiry else s.active other }
+
+def State.issue (s : State) (p : Policy) (worker expiry : Nat) (hedge : Bool) : State :=
+  let attempt := if hedge then s.round else s.round + 1
+  let k := Key.mk p.scope worker attempt (s.high + 1) hedge
+  { s.set k (some expiry) with high := k.fence, round := attempt, hedged := hedge }
 end Durque.Fencing
