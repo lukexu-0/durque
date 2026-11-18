@@ -41,4 +41,9 @@ def State.issue (s : State) (p : Policy) (worker expiry : Nat) (hedge : Bool) : 
 
 def State.close (s : State) (result : Outcome) : State :=
   { s with terminal := some result, active := fun _ => none }
+
+-- Attempts.FENCED / Dispatch.heartbeat: lookup by *all* identity fields and
+-- compare clock_timestamp() after acquiring the attempt lock, not at request start.
+def State.check (s : State) (k : Key) (locked : Nat) : Option Nat :=
+  (s.active k).filter (locked < ·)
 end Durque.Fencing
