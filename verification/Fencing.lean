@@ -22,4 +22,12 @@ structure Key where
 inductive Outcome where
   | success (output : Nat)
   | stopped -- cancellation or exhaustion
+
+structure State where
+  high : Nat := 0
+  round : Nat := 0
+  hedged : Bool := false
+  active : Key → Option Nat := fun _ => none -- database expiry, not the delivery's copy
+  terminal : Option Outcome := none
+  receipts : List Nat := [] -- token hashes, scoped to this phase, newest first
 end Durque.Fencing
