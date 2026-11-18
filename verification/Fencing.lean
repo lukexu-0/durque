@@ -49,4 +49,8 @@ def State.check (s : State) (k : Key) (locked : Nat) : Option Nat :=
 
 inductive Write where
   | pulse | fail | save (token : Nat) | finish (output : Nat)
+
+inductive Event where
+  | other
+  | accepted (key : Key) (locked : Nat) (write : Write)
 end Durque.Fencing
