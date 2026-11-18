@@ -46,4 +46,7 @@ def State.close (s : State) (result : Outcome) : State :=
 -- compare clock_timestamp() after acquiring the attempt lock, not at request start.
 def State.check (s : State) (k : Key) (locked : Nat) : Option Nat :=
   (s.active k).filter (locked < ·)
+
+inductive Write where
+  | pulse | fail | save (token : Nat) | finish (output : Nat)
 end Durque.Fencing
