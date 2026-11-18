@@ -53,4 +53,25 @@ inductive Write where
 inductive Event where
   | other
   | accepted (key : Key) (locked : Nat) (write : Write)
+
+-- An accepted event denotes an actual worker mutation, not a duplicate save's no-op.
+inductive Tx (p : Policy) (s : State) : Event → State → Prop where
+  | idle : Tx p s .other s
+  | claim (worker now ttl : Nat) (ready : s.terminal = none) (empty : ∀ k, s.active k = none) :
+      Tx p s .other (s.issue p worker (now + ttl + 1) false)
+  | hedge (worker now ttl : Nat) {k d} (enabled : p.speculative = true) (unused : s.hedged = false)
+      (live : s.check k now = some d) (primary : k.hedge = false) :
+      Tx p s .other (s.issue p worker (now + ttl + 1) true)
+  | expire {k d now} (owned : s.active k = some d) (due : d ≤ now) :
+      Tx p s .other (s.set k none)
+  | revoke (openStep : s.terminal = none) : Tx p s .other (s.close .stopped)
+  | pulse {k d now} (live : s.check k now = some d) (ttl : Nat) :
+      Tx p s (.accepted k now .pulse) (s.set k (some (max d (now + ttl))))
+  | fail {k d now} (live : s.check k now = some d) :
+      Tx p s (.accepted k now .fail) (s.set k none)
+  | save {k d now token} (live : s.check k now = some d) (exclusive : p.speculative = false)
+      (newToken : token ∉ s.receipts) :
+      Tx p s (.accepted k now (.save token)) { s with receipts := token :: s.receipts }
+  | finish {k d now} (live : s.check k now = some d) (output : Nat) :
+      Tx p s (.accepted k now (.finish output)) (s.close (.success output))
 end Durque.Fencing
