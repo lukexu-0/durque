@@ -107,4 +107,14 @@ theorem frozen {outcome : Outcome} (trace : Trace p (s.close outcome) t) :
   induction trace with
   | refl => rfl
   | snoc _ step ih => subst_vars; cases step <;> simp_all [State.close, State.check]
+
+-- The prefix is arbitrary: between any two proposed effects there is a finite Trace.
+theorem oneWinner (first : Tx p s (.accepted k now (.finish output)) t)
+    (between : Trace p t u) :
+    u.terminal = some (.success output) ∧ ∀ key later op v, ¬ Tx p u (.accepted key later op) v := by
+  cases first
+  rw [frozen between]
+  refine ⟨rfl, fun _ _ _ _ second => ?_⟩
+  obtain ⟨_, owned, _⟩ := postLock second
+  contradiction
 end Durque.Fencing
