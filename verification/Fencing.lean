@@ -30,4 +30,7 @@ structure State where
   active : Key → Option Nat := fun _ => none -- database expiry, not the delivery's copy
   terminal : Option Outcome := none
   receipts : List Nat := [] -- token hashes, scoped to this phase, newest first
+
+def State.set (s : State) (k : Key) (expiry : Option Nat) : State :=
+  { s with active := fun other => if other = k then expiry else s.active other }
 end Durque.Fencing
