@@ -124,4 +124,14 @@ structure Preserves (s t : State) : Prop where
   high : s.high ≤ t.high
   gone : ∀ k, k.fence ≤ s.high → s.active k = none → t.active k = none
   saved : ∀ token, token ∈ s.receipts → token ∈ t.receipts
+
+private theorem preservesTx {e : Event} (h : Tx p s e t) : Preserves s t := by
+  cases h <;> constructor <;> simp [State.issue, State.set, State.close]
+  case save.saved => exact fun _ h => Or.inr h
+  case expire.gone | fail.gone => exact fun _ _ absent _ => absent
+  all_goals
+    intro other bound absent
+    split
+    · subst_vars <;> simp_all [State.check, Nat.not_succ_le_self]
+    · exact absent
 end Durque.Fencing
