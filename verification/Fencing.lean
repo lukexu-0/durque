@@ -38,4 +38,7 @@ def State.issue (s : State) (p : Policy) (worker expiry : Nat) (hedge : Bool) : 
   let attempt := if hedge then s.round else s.round + 1
   let k := Key.mk p.scope worker attempt (s.high + 1) hedge
   { s.set k (some expiry) with high := k.fence, round := attempt, hedged := hedge }
+
+def State.close (s : State) (result : Outcome) : State :=
+  { s with terminal := some result, active := fun _ => none }
 end Durque.Fencing
