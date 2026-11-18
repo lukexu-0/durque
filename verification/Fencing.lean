@@ -78,4 +78,10 @@ inductive Tx (p : Policy) (s : State) : Event → State → Prop where
 inductive Trace (p : Policy) (start : State) : State → Prop where
   | refl : Trace p start start
   | snoc {s e t} : Trace p start s → Tx p s e t → Trace p start t
+
+variable {p : Policy} {s t u v : State} {k key : Key} {now later output token : Nat} {op : Write}
+
+theorem postLock (h : Tx p s (.accepted k now op) t) :
+    ∃ deadline, s.active k = some deadline ∧ now < deadline := by
+  cases h <;> simp [State.check] at * <;> grind
 end Durque.Fencing
