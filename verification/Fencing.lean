@@ -134,4 +134,13 @@ private theorem preservesTx {e : Event} (h : Tx p s e t) : Preserves s t := by
     split
     · subst_vars <;> simp_all [State.check, Nat.not_succ_le_self]
     · exact absent
+
+theorem preserves (trace : Trace p s t) : Preserves s t := by
+  induction trace with
+  | refl => exact ⟨Nat.le_refl _, fun _ _ h => h, fun _ h => h⟩
+  | snoc _ step ih =>
+    have next := preservesTx step
+    exact ⟨Nat.le_trans ih.high next.high,
+      fun k le h => next.gone k (Nat.le_trans le ih.high) (ih.gone k le h),
+      fun x h => next.saved x (ih.saved x h)⟩
 end Durque.Fencing
