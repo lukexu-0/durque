@@ -1,0 +1,9 @@
+----------------------------- MODULE Fencing -----------------------------
+EXTENDS Naturals, Sequences, FiniteSets
+
+\* One forward step. A fresh fence identifies the entire immutable owner tuple;
+\* odd/even fences are the primary/hedge of a round. Backoff and hedge delays
+\* are abstracted away. The database clock is monotone; expiry is exclusive.
+CONSTANTS Rounds, Lifetime, Horizon, Recheck
+Fences == 1..(2 * Rounds)
+=============================================================================
