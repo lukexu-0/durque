@@ -117,4 +117,11 @@ theorem oneWinner (first : Tx p s (.accepted k now (.finish output)) t)
   refine ⟨rfl, fun _ _ _ _ second => ?_⟩
   obtain ⟨_, owned, _⟩ := postLock second
   contradiction
+
+-- High water marks and receipts survive retries. Once an issued identity disappears
+-- it cannot be reactivated, even if the same worker takes every subsequent lease.
+structure Preserves (s t : State) : Prop where
+  high : s.high ≤ t.high
+  gone : ∀ k, k.fence ≤ s.high → s.active k = none → t.active k = none
+  saved : ∀ token, token ∈ s.receipts → token ∈ t.receipts
 end Durque.Fencing
