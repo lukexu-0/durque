@@ -74,4 +74,8 @@ inductive Tx (p : Policy) (s : State) : Event → State → Prop where
       Tx p s (.accepted k now (.save token)) { s with receipts := token :: s.receipts }
   | finish {k d now} (live : s.check k now = some d) (output : Nat) :
       Tx p s (.accepted k now (.finish output)) (s.close (.success output))
+
+inductive Trace (p : Policy) (start : State) : State → Prop where
+  | refl : Trace p start start
+  | snoc {s e t} : Trace p start s → Tx p s e t → Trace p start t
 end Durque.Fencing
