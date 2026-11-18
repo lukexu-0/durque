@@ -100,4 +100,11 @@ theorem issued (trace : Trace p {} s) {d : Nat} (active : s.active k = some d) :
 example : let key := Key.mk 0 1 1 1 false
           let db := ({} : State).issue ⟨0, false⟩ 1 5 false
           db.check key 4 = some 5 ∧ db.check key 5 = none := by decide
+
+-- Neither a new primary nor a hedge can be admitted after the winning transaction.
+theorem frozen {outcome : Outcome} (trace : Trace p (s.close outcome) t) :
+    t = s.close outcome := by
+  induction trace with
+  | refl => rfl
+  | snoc _ step ih => subst_vars; cases step <;> simp_all [State.close, State.check]
 end Durque.Fencing
