@@ -7,4 +7,6 @@ EXTENDS Naturals, Sequences, FiniteSets
 CONSTANTS Rounds, Lifetime, Horizon, Recheck
 Fences == 1..(2 * Rounds)
 Primary(r) == 2 * r - 1
+Hedge(r) == 2 * r
+Tokens == {"a", "b"}
 =============================================================================
