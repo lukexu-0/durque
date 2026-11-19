@@ -36,4 +36,12 @@ Speculate ==
     /\ Hedge(round) \in WithState("Unused")
     /\ rows' = [rows EXCEPT ![Hedge(round)] = Row("Active", now + Lifetime)]
     /\ UNCHANGED <<round, step, effects, checkpoints, tx>>
+
+\* Transitions.unsuccessful counts the last sibling, including an expired
+\* but not yet reaped ACTIVE row, before spending the shared retry budget.
+Retire(f, reason) ==
+    /\ rows' = [rows EXCEPT ![f] = Row(reason, 0)]
+    /\ step' = IF Active # {f} THEN "Running"
+               ELSE IF round < Rounds THEN "Ready" ELSE "Failed"
+    /\ UNCHANGED <<round, effects, checkpoints>>
 =============================================================================
