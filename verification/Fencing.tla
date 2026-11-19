@@ -18,4 +18,9 @@ durable == <<round, step, rows, effects, checkpoints>>
 WithState(s) == {f \in Fences : rows[f].state = s}
 Active == WithState("Active")
 Live(f) == f \in Active /\ now < rows[f].due
+
+Init ==
+    /\ now = 0 /\ speculate \in BOOLEAN /\ round = 0 /\ step = "Ready"
+    /\ rows = [f \in Fences |-> Row("Unused", 0)] /\ tx = Idle
+    /\ effects = <<>> /\ receipts = {} /\ writes = <<>> /\ progress = ""
 =============================================================================
