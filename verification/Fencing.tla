@@ -16,4 +16,6 @@ VARIABLES now, speculate, round, step, rows, effects, receipts, writes, progress
 checkpoints == <<receipts, writes, progress>>
 durable == <<round, step, rows, effects, checkpoints>>
 WithState(s) == {f \in Fences : rows[f].state = s}
+Active == WithState("Active")
+Live(f) == f \in Active /\ now < rows[f].due
 =============================================================================
