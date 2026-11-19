@@ -23,4 +23,11 @@ Init ==
     /\ now = 0 /\ speculate \in BOOLEAN /\ round = 0 /\ step = "Ready"
     /\ rows = [f \in Fences |-> Row("Unused", 0)] /\ tx = Idle
     /\ effects = <<>> /\ receipts = {} /\ writes = <<>> /\ progress = ""
+
+\* Dispatch.start permits one hedge only while the primary is live.
+Claim ==
+    /\ step = "Ready" /\ round < Rounds
+    /\ step' = "Running" /\ round' = round + 1
+    /\ rows' = [rows EXCEPT ![Primary(round + 1)] = Row("Active", now + Lifetime)]
+    /\ UNCHANGED <<effects, checkpoints, tx>>
 =============================================================================
