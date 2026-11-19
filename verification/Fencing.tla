@@ -13,4 +13,5 @@ Row(state, due) == [state |-> state, due |-> due]
 Idle == [pc |-> "idle", fence |-> 0, checked |-> 0, due |-> 0]
 
 VARIABLES now, speculate, round, step, rows, effects, receipts, writes, progress, tx
+checkpoints == <<receipts, writes, progress>>
 =============================================================================
