@@ -15,4 +15,5 @@ Idle == [pc |-> "idle", fence |-> 0, checked |-> 0, due |-> 0]
 VARIABLES now, speculate, round, step, rows, effects, receipts, writes, progress, tx
 checkpoints == <<receipts, writes, progress>>
 durable == <<round, step, rows, effects, checkpoints>>
+WithState(s) == {f \in Fences : rows[f].state = s}
 =============================================================================
