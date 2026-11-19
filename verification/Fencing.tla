@@ -44,4 +44,7 @@ Retire(f, reason) ==
     /\ step' = IF Active # {f} THEN "Running"
                ELSE IF round < Rounds THEN "Ready" ELSE "Failed"
     /\ UNCHANGED <<round, effects, checkpoints>>
+
+Reap(f) ==
+    /\ now >= rows[f].due /\ Retire(f, "Expired") /\ UNCHANGED tx
 =============================================================================
