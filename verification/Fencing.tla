@@ -47,4 +47,9 @@ Retire(f, reason) ==
 
 Reap(f) ==
     /\ now >= rows[f].due /\ Retire(f, "Expired") /\ UNCHANGED tx
+
+\* Another step exhausted its retries, or this step has a winning fence.
+RevokeExcept(winner) ==
+    [f \in Fences |-> IF f \notin Active THEN rows[f]
+                     ELSE Row(IF f = winner THEN "Won" ELSE "Revoked", 0)]
 =============================================================================
