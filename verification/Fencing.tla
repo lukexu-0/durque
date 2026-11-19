@@ -6,4 +6,5 @@ EXTENDS Naturals, Sequences, FiniteSets
 \* are abstracted away. The database clock is monotone; expiry is exclusive.
 CONSTANTS Rounds, Lifetime, Horizon, Recheck
 Fences == 1..(2 * Rounds)
+Primary(r) == 2 * r - 1
 =============================================================================
