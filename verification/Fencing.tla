@@ -30,4 +30,10 @@ Claim ==
     /\ step' = "Running" /\ round' = round + 1
     /\ rows' = [rows EXCEPT ![Primary(round + 1)] = Row("Active", now + Lifetime)]
     /\ UNCHANGED <<effects, checkpoints, tx>>
+
+Speculate ==
+    /\ speculate /\ step = "Running" /\ Live(Primary(round))
+    /\ Hedge(round) \in WithState("Unused")
+    /\ rows' = [rows EXCEPT ![Hedge(round)] = Row("Active", now + Lifetime)]
+    /\ UNCHANGED <<round, step, effects, checkpoints, tx>>
 =============================================================================
