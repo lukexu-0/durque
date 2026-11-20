@@ -131,4 +131,7 @@ Revocation ==
     /\ (tx.pc \in {"waiting", "locked", "validated"} => tx.fence \in Active)
     /\ (step \in {"Cancelled", "Succeeded"} => Active = {})
     /\ (WithState("Revoked") # {} => step \in {"Cancelled", "Succeeded"})
+SinglePublication ==
+    IF step = "Succeeded" THEN Len(effects) = 1 /\ WithState("Won") = {effects[1]}
+    ELSE effects = <<>> /\ WithState("Won") = {}
 =============================================================================
