@@ -77,4 +77,11 @@ Renew(f) ==
 LockAttempt ==
     /\ tx.pc = "waiting" /\ tx' = [tx EXCEPT !.pc = "locked"]
     /\ UNCHANGED durable
+
+\* Attempts.FENCED: sample clock_timestamp() AFTER the materialized FOR UPDATE.
+Validate ==
+    /\ tx.pc = "locked"
+    /\ tx' = IF tx.fence \in Active /\ (~Recheck \/ now < rows[tx.fence].due)
+             THEN [tx EXCEPT !.pc = "validated", !.checked = now] ELSE Idle
+    /\ UNCHANGED durable
 =============================================================================
