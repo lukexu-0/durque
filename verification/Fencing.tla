@@ -103,4 +103,8 @@ Commit ==
     /\ Publish \/ Retire(tx.fence, "Failed") \/ (\E t \in Tokens : Save(t))
 Release ==
     /\ tx.pc \in {"validated", "committed"} /\ tx' = Idle /\ UNCHANGED durable
+
+Tick ==
+    /\ now < Horizon /\ now' = now + 1
+    /\ UNCHANGED <<speculate, durable, tx>>
 =============================================================================
