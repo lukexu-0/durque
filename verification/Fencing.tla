@@ -66,4 +66,12 @@ Precheck ==
     /\ tx.pc = "precheck"
     /\ tx' = IF Live(tx.fence) THEN [tx EXCEPT !.pc = "waiting"] ELSE Idle
     /\ UNCHANGED durable
+
+\* A pure row-lock wait need not change the tuple. Tick can interleave before
+\* LockAttempt; a heartbeat may also extend the row until we acquire its lock.
+Renew(f) ==
+    /\ Live(f) /\ rows[f].due < now + Lifetime
+    /\ tx.fence # f \/ tx.pc \notin {"locked", "validated"}
+    /\ rows' = [rows EXCEPT ![f].due = now + Lifetime]
+    /\ UNCHANGED <<round, step, effects, checkpoints, tx>>
 =============================================================================
