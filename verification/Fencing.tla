@@ -74,4 +74,7 @@ Renew(f) ==
     /\ tx.fence # f \/ tx.pc \notin {"locked", "validated"}
     /\ rows' = [rows EXCEPT ![f].due = now + Lifetime]
     /\ UNCHANGED <<round, step, effects, checkpoints, tx>>
+LockAttempt ==
+    /\ tx.pc = "waiting" /\ tx' = [tx EXCEPT !.pc = "locked"]
+    /\ UNCHANGED durable
 =============================================================================
