@@ -107,4 +107,13 @@ Release ==
 Tick ==
     /\ now < Horizon /\ now' = now + 1
     /\ UNCHANGED <<speculate, durable, tx>>
+Next ==
+    \/ Tick
+    \/ /\ UNCHANGED <<now, speculate>>
+       /\ \/ /\ tx = Idle
+             /\ \/ Claim \/ Speculate \/ Cancel
+                \/ \E f \in Active : Reap(f)
+                \/ \E f \in Fences \ WithState("Unused") : Deliver(f)
+          \/ \E f \in Active : Renew(f)
+          \/ Precheck \/ LockAttempt \/ Validate \/ Commit \/ Release
 =============================================================================
