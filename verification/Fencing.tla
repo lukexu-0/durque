@@ -55,4 +55,11 @@ RevokeExcept(winner) ==
 Cancel ==
     /\ step = "Running" /\ step' = "Cancelled" /\ rows' = RevokeExcept(0)
     /\ UNCHANGED <<round, effects, checkpoints, tx>>
+
+\* Even retired deliveries can be presented again. One transaction at a time
+\* holds the run lock. Model a successful early time predicate in BOTH variants:
+\* expired inputs can be rejected immediately since renewals cannot revive them.
+Deliver(f) ==
+    /\ tx' = [Idle EXCEPT !.pc = "precheck", !.fence = f]
+    /\ UNCHANGED durable
 =============================================================================
