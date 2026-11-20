@@ -84,4 +84,9 @@ Validate ==
     /\ tx' = IF tx.fence \in Active /\ (~Recheck \/ now < rows[tx.fence].due)
              THEN [tx EXCEPT !.pc = "validated", !.checked = now] ELSE Idle
     /\ UNCHANGED durable
+
+\* Count physical SQL writes, not a set: identical duplicates must be visible.
+Publish ==
+    /\ step' = "Succeeded" /\ rows' = RevokeExcept(tx.fence)
+    /\ effects' = Append(effects, tx.fence) /\ UNCHANGED <<round, checkpoints>>
 =============================================================================
