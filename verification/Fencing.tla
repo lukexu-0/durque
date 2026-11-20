@@ -119,4 +119,12 @@ Next ==
 
 \* The effect may finish AFTER expiry. The locked validation is what must be live.
 LiveAtValidation == tx.pc = "committed" => tx.checked < tx.due
+RoundIsolation ==
+    /\ round \in 0..Rounds
+    /\ (step = "Running") = (Active # {})
+    /\ (step = "Failed" => round = Rounds)
+    /\ (round > 0 => Active \subseteq {Primary(round), Hedge(round)})
+    /\ \A r \in 1..Rounds :
+          /\ (Primary(r) \notin WithState("Unused")) = (r <= round)
+          /\ (Hedge(r) \notin WithState("Unused") => speculate /\ r <= round)
 =============================================================================
