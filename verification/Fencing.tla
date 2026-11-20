@@ -62,4 +62,8 @@ Cancel ==
 Deliver(f) ==
     /\ tx' = [Idle EXCEPT !.pc = "precheck", !.fence = f]
     /\ UNCHANGED durable
+Precheck ==
+    /\ tx.pc = "precheck"
+    /\ tx' = IF Live(tx.fence) THEN [tx EXCEPT !.pc = "waiting"] ELSE Idle
+    /\ UNCHANGED durable
 =============================================================================
