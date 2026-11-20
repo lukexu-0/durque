@@ -52,4 +52,7 @@ Reap(f) ==
 RevokeExcept(winner) ==
     [f \in Fences |-> IF f \notin Active THEN rows[f]
                      ELSE Row(IF f = winner THEN "Won" ELSE "Revoked", 0)]
+Cancel ==
+    /\ step = "Running" /\ step' = "Cancelled" /\ rows' = RevokeExcept(0)
+    /\ UNCHANGED <<round, effects, checkpoints, tx>>
 =============================================================================
