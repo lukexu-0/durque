@@ -101,4 +101,6 @@ Commit ==
     /\ tx.pc = "validated"
     /\ tx' = [tx EXCEPT !.pc = "committed", !.due = rows[tx.fence].due]
     /\ Publish \/ Retire(tx.fence, "Failed") \/ (\E t \in Tokens : Save(t))
+Release ==
+    /\ tx.pc \in {"validated", "committed"} /\ tx' = Idle /\ UNCHANGED durable
 =============================================================================
