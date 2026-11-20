@@ -94,4 +94,11 @@ Save(t) ==
     /\ receipts' = receipts \cup {t}
     /\ IF t \in receipts THEN UNCHANGED <<writes, progress>>
        ELSE /\ writes' = Append(writes, t) /\ progress' = t
+
+\* COMMIT publishes everything together. The observed stamp survives for one
+\* state; a rollback from validated releases both locks without publishing.
+Commit ==
+    /\ tx.pc = "validated"
+    /\ tx' = [tx EXCEPT !.pc = "committed", !.due = rows[tx.fence].due]
+    /\ Publish \/ Retire(tx.fence, "Failed") \/ (\E t \in Tokens : Save(t))
 =============================================================================
