@@ -116,4 +116,7 @@ Next ==
                 \/ \E f \in Fences \ WithState("Unused") : Deliver(f)
           \/ \E f \in Active : Renew(f)
           \/ Precheck \/ LockAttempt \/ Validate \/ Commit \/ Release
+
+\* The effect may finish AFTER expiry. The locked validation is what must be live.
+LiveAtValidation == tx.pc = "committed" => tx.checked < tx.due
 =============================================================================
