@@ -127,4 +127,8 @@ RoundIsolation ==
     /\ \A r \in 1..Rounds :
           /\ (Primary(r) \notin WithState("Unused")) = (r <= round)
           /\ (Hedge(r) \notin WithState("Unused") => speculate /\ r <= round)
+Revocation ==
+    /\ (tx.pc \in {"waiting", "locked", "validated"} => tx.fence \in Active)
+    /\ (step \in {"Cancelled", "Succeeded"} => Active = {})
+    /\ (WithState("Revoked") # {} => step \in {"Cancelled", "Succeeded"})
 =============================================================================
