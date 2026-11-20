@@ -89,4 +89,9 @@ Validate ==
 Publish ==
     /\ step' = "Succeeded" /\ rows' = RevokeExcept(tx.fence)
     /\ effects' = Append(effects, tx.fence) /\ UNCHANGED <<round, checkpoints>>
+Save(t) ==
+    /\ ~speculate /\ UNCHANGED <<round, step, rows, effects>>
+    /\ receipts' = receipts \cup {t}
+    /\ IF t \in receipts THEN UNCHANGED <<writes, progress>>
+       ELSE /\ writes' = Append(writes, t) /\ progress' = t
 =============================================================================
