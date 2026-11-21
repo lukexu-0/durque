@@ -10,4 +10,7 @@ inductive Outcome where
 structure Edge where
   outcome : Outcome
   required : Option String
+
+inductive Decision where
+  | waiting | ready | skipped
 end Durque.Orchestration
