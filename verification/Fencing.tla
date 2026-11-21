@@ -134,4 +134,9 @@ Revocation ==
 SinglePublication ==
     IF step = "Succeeded" THEN Len(effects) = 1 /\ WithState("Won") = {effects[1]}
     ELSE effects = <<>> /\ WithState("Won") = {}
+CheckpointIntegrity ==
+    /\ (speculate => receipts = {})
+    /\ receipts = {writes[i] : i \in DOMAIN writes}
+    /\ Cardinality(receipts) = Len(writes)
+    /\ progress = IF writes = <<>> THEN "" ELSE writes[Len(writes)]
 =============================================================================
