@@ -13,4 +13,10 @@ structure Edge where
 
 inductive Decision where
   | waiting | ready | skipped
+
+private def scan : List Edge → Bool → Bool → Decision
+  | [], live, ok => if live && ok then .ready else .skipped
+  | ⟨.pending, _⟩ :: _, _, _ => .waiting
+  | ⟨.skipped, req⟩ :: es, live, ok => scan es live (ok && req.isNone)
+  | ⟨.succeeded route, req⟩ :: es, _, ok => scan es true (ok && (req.isNone || req == route))
 end Durque.Orchestration
