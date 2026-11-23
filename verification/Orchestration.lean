@@ -40,4 +40,12 @@ private theorem scan_ready (es : List Edge) (live ok : Bool) :
 theorem ready_iff (es : List Edge) :
     resolve es = .ready ↔ Settled es ∧ (es = [] ∨ Live es) ∧ Matches es := by
   simp [resolve, scan_ready]
+
+private theorem scan_waiting (es : List Edge) (live ok : Bool) :
+    scan es live ok = .waiting ↔ ¬ Settled es := by
+  induction es generalizing live ok with
+  | nil => simp [scan, Settled]; split <;> simp
+  | cons e es ih =>
+    obtain ⟨outcome, req⟩ := e
+    cases outcome <;> simp [scan, ih, Settled]
 end Durque.Orchestration
