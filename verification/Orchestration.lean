@@ -105,4 +105,8 @@ structure StepView where
   succeeded : Bool
   attempt : Nat
   hasUndo : Bool
+
+def eligible (snapshot : String → StepView) (name : String) : Bool :=
+  let step := snapshot name
+  step.succeeded && step.attempt > 0 && step.hasUndo
 end Durque.Orchestration
