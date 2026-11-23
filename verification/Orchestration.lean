@@ -109,4 +109,20 @@ structure StepView where
 def eligible (snapshot : String → StepView) (name : String) : Bool :=
   let step := snapshot name
   step.succeeded && step.attempt > 0 && step.hasUndo
+
+theorem compensate_once {order trace : List String} (unique : order.Nodup)
+    (view : String → StepView) (runs : Unwinds order (eligible view) trace) :
+    trace.Nodup ∧ ∀ x, x ∈ trace ↔ x ∈ order ∧ (view x).succeeded = true ∧
+      (view x).attempt > 0 ∧ (view x).hasUndo = true := by
+  rw [← (unwind_iff unique _ _).mp runs]
+  exact ⟨uniqueRemaining unique _, by simp [eligible, and_assoc]⟩
+
+-- Integration tests must check snapshot projection, DAG validation/order, skip
+-- propagation and durable serialization/active guards, not proved for Java here.
+#print axioms ready_iff
+#print axioms waiting_iff
+#print axioms skipped_iff
+#print axioms unwind_iff
+#print axioms compensate_once
+
 end Durque.Orchestration
