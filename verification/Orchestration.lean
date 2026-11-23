@@ -71,4 +71,8 @@ private theorem selection (order : List String) (p : String → Bool) (c : Optio
   | cons x xs ih =>
     change selectLast xs p (if p x then some x else c) = _
     cases h : p x <;> simp [ih, List.filter_append, List.head?_append, h]
+
+def Unwinds (order : List String) (p : String → Bool) : List String → Prop
+  | [] => selectLast order p none = none
+  | x :: xs => selectLast order p none = some x ∧ Unwinds order (fun y => y != x && p y) xs
 end Durque.Orchestration
