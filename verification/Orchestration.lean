@@ -75,4 +75,9 @@ private theorem selection (order : List String) (p : String → Bool) (c : Optio
 def Unwinds (order : List String) (p : String → Bool) : List String → Prop
   | [] => selectLast order p none = none
   | x :: xs => selectLast order p none = some x ∧ Unwinds order (fun y => y != x && p y) xs
+
+private theorem uniqueRemaining {order : List String} (unique : order.Nodup) (p : String → Bool) :
+    (order.reverse.filter p).Nodup := by
+  apply List.filter_sublist.nodup
+  exact List.pairwise_reverse.mpr (unique.imp Ne.symm)
 end Durque.Orchestration
