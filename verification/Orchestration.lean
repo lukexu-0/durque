@@ -63,4 +63,12 @@ theorem skipped_iff (es : List Edge) :
 -- that name is ineligible; retry attempts are not distinct logical compensations.
 private def selectLast (order : List String) (p : String → Bool) (candidate : Option String) :=
   order.foldl (fun prev x => if p x then some x else prev) candidate
+
+private theorem selection (order : List String) (p : String → Bool) (c : Option String) :
+    selectLast order p c = (order.reverse.filter p).head?.or c := by
+  induction order generalizing c with
+  | nil => rfl
+  | cons x xs ih =>
+    change selectLast xs p (if p x then some x else c) = _
+    cases h : p x <;> simp [ih, List.filter_append, List.head?_append, h]
 end Durque.Orchestration
