@@ -23,4 +23,5 @@ private def scan : List Edge → Bool → Bool → Decision
 def resolve (es : List Edge) := scan es es.isEmpty true
 
 def Settled (es : List Edge) := ∀ e ∈ es, e.outcome ≠ .pending
+def Live (es : List Edge) := ∃ e ∈ es, ∃ route, e.outcome = .succeeded route
 end Durque.Orchestration
