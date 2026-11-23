@@ -51,4 +51,10 @@ private theorem scan_waiting (es : List Edge) (live ok : Bool) :
 
 theorem waiting_iff (es : List Edge) : resolve es = .waiting ↔ ¬ Settled es :=
   scan_waiting es _ _
+
+theorem skipped_iff (es : List Edge) :
+    resolve es = .skipped ↔ Settled es ∧ ¬ ((es = [] ∨ Live es) ∧ Matches es) := by
+  have r := ready_iff es
+  have w := waiting_iff es
+  cases h : resolve es <;> grind
 end Durque.Orchestration
