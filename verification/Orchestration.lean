@@ -26,4 +26,14 @@ def Settled (es : List Edge) := ∀ e ∈ es, e.outcome ≠ .pending
 def Live (es : List Edge) := ∃ e ∈ es, ∃ route, e.outcome = .succeeded route
 def Matches (es : List Edge) :=
   ∀ e ∈ es, ∀ r, e.required = some r → e.outcome = .succeeded (some r)
+
+private theorem scan_ready (es : List Edge) (live ok : Bool) :
+    scan es live ok = .ready ↔
+      Settled es ∧ (live = true ∨ Live es) ∧ ok = true ∧ Matches es := by
+  induction es generalizing live ok with
+  | nil => simp [scan, Settled, Live, Matches]
+  | cons e es ih =>
+    obtain ⟨outcome, req⟩ := e
+    cases outcome <;> cases req <;>
+      simp [scan, ih, Settled, Live, Matches, and_assoc] <;> grind
 end Durque.Orchestration
