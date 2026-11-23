@@ -9,4 +9,5 @@ Latest(c) == IF c = "old" THEN 1 ELSE 2
 
 VARIABLES tx, runs, pins, outbox, aborted, lost
 vars == <<tx, runs, pins, outbox, aborted, lost>>
+Empty == [pc |-> "start", pin |-> {}, created |-> {}, reply |-> <<>>]
 =============================================================================
