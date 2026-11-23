@@ -48,4 +48,7 @@ private theorem scan_waiting (es : List Edge) (live ok : Bool) :
   | cons e es ih =>
     obtain ⟨outcome, req⟩ := e
     cases outcome <;> simp [scan, ih, Settled]
+
+theorem waiting_iff (es : List Edge) : resolve es = .waiting ↔ ¬ Settled es :=
+  scan_waiting es _ _
 end Durque.Orchestration
