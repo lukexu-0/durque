@@ -80,4 +80,24 @@ private theorem uniqueRemaining {order : List String} (unique : order.Nodup) (p 
     (order.reverse.filter p).Nodup := by
   apply List.filter_sublist.nodup
   exact List.pairwise_reverse.mpr (unique.imp Ne.symm)
+
+theorem unwind_iff {order : List String} (unique : order.Nodup) (p : String → Bool)
+    (trace : List String) : Unwinds order p trace ↔ order.reverse.filter p = trace := by
+  induction trace generalizing p with
+  | nil => simp [Unwinds, selection]
+  | cons x xs ih =>
+    have distinct := uniqueRemaining unique p
+    rw [Unwinds, selection, Option.or_none, ih, ← List.filter_filter]
+    cases h : order.reverse.filter p with
+    | nil => simp
+    | cons y ys =>
+      rw [h, List.nodup_cons] at distinct
+      by_cases same : y = x
+      · subst y
+        have keep : ys.filter (fun z => z != x) = ys := by
+          apply List.filter_eq_self.mpr
+          intro z hz
+          exact bne_iff_ne.mpr (fun eq => distinct.1 (eq ▸ hz))
+        simp [keep]
+      · simp [same]
 end Durque.Orchestration
