@@ -24,4 +24,6 @@ def resolve (es : List Edge) := scan es es.isEmpty true
 
 def Settled (es : List Edge) := ∀ e ∈ es, e.outcome ≠ .pending
 def Live (es : List Edge) := ∃ e ∈ es, ∃ route, e.outcome = .succeeded route
+def Matches (es : List Edge) :=
+  ∀ e ∈ es, ∀ r, e.required = some r → e.outcome = .succeeded (some r)
 end Durque.Orchestration
