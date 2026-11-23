@@ -100,4 +100,9 @@ theorem unwind_iff {order : List String} (unique : order.Nodup) (p : String → 
           exact bne_iff_ne.mpr (fun eq => distinct.1 (eq ▸ hz))
         simp [keep]
       · simp [same]
+
+structure StepView where
+  succeeded : Bool
+  attempt : Nat
+  hasUndo : Bool
 end Durque.Orchestration
