@@ -21,4 +21,6 @@ private def scan : List Edge → Bool → Bool → Decision
   | ⟨.succeeded route, req⟩ :: es, _, ok => scan es true (ok && (req.isNone || req == route))
 
 def resolve (es : List Edge) := scan es es.isEmpty true
+
+def Settled (es : List Edge) := ∀ e ∈ es, e.outcome ≠ .pending
 end Durque.Orchestration
