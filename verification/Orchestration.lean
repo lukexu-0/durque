@@ -57,4 +57,10 @@ theorem skipped_iff (es : List Edge) :
   have r := ready_iff es
   have w := waiting_iff es
   cases h : resolve es <;> grind
+
+-- Planner.compensate overwrites the candidate while traversing topological order.
+-- Each round begins with no active/failed compensation. After successful settlement
+-- that name is ineligible; retry attempts are not distinct logical compensations.
+private def selectLast (order : List String) (p : String → Bool) (candidate : Option String) :=
+  order.foldl (fun prev x => if p x then some x else prev) candidate
 end Durque.Orchestration
