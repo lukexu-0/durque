@@ -5,4 +5,7 @@ CONSTANT Cleanup
 \* Two catalogs, identical (tenant, key, workflow, input), requested version 0.
 \* Initially no run or definition. Each version denotes a distinct fingerprint.
 Clients == {"old", "new"}
+Latest(c) == IF c = "old" THEN 1 ELSE 2
+
+VARIABLES tx, runs, pins, outbox, aborted, lost
 =============================================================================
