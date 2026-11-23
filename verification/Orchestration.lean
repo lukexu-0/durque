@@ -36,4 +36,8 @@ private theorem scan_ready (es : List Edge) (live ok : Bool) :
     obtain ⟨outcome, req⟩ := e
     cases outcome <;> cases req <;>
       simp [scan, ih, Settled, Live, Matches, and_assoc] <;> grind
+
+theorem ready_iff (es : List Edge) :
+    resolve es = .ready ↔ Settled es ∧ (es = [] ∨ Live es) ∧ Matches es := by
+  simp [resolve, scan_ready]
 end Durque.Orchestration
