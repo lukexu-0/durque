@@ -38,4 +38,11 @@ Conflict(c) ==
     /\ tx' = [tx EXCEPT ![c].pin = IF Cleanup THEN {} ELSE @,
                         ![c].pc = "reread"]
     /\ Private
+
+\* Fresh READ COMMITTED statement, not the failed INSERT's snapshot. Replays
+\* need neither a matching latest version nor the winning catalog's code.
+Existing(c) ==
+    /\ tx[c].pc \in {"start", "reread"}
+    /\ \E r \in runs : tx' = [tx EXCEPT ![c].reply = r.id, ![c].pc = "ready"]
+    /\ Private
 =============================================================================
