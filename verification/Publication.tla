@@ -16,4 +16,6 @@ Proposal(c) == [id |-> <<c, c \in aborted>>, version |-> Latest(c)]
 Init == /\ tx = [c \in Clients |-> Empty]
         /\ runs = {} /\ pins = {} /\ outbox = <<>>
         /\ aborted = {} /\ lost = [c \in Clients |-> <<>>]
+
+Private == UNCHANGED <<runs, pins, outbox, aborted, lost>>
 =============================================================================
