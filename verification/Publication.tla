@@ -32,4 +32,10 @@ Insert(c) ==
     /\ tx' = [tx EXCEPT ![c].created = {Proposal(c)},
                         ![c].reply = Proposal(c).id, ![c].pc = "ready"]
     /\ Private
+
+Conflict(c) ==
+    /\ tx[c].pc = "insert" /\ runs # {}
+    /\ tx' = [tx EXCEPT ![c].pin = IF Cleanup THEN {} ELSE @,
+                        ![c].pc = "reread"]
+    /\ Private
 =============================================================================
