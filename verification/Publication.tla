@@ -65,4 +65,6 @@ Rollback(c) ==
     /\ tx' = [tx EXCEPT ![c] = Empty]
     /\ aborted' = aborted \cup {c}
     /\ UNCHANGED <<runs, pins, outbox, lost>>
+
+Done == \A c \in Clients : tx[c].pc = "done"
 =============================================================================
