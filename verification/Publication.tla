@@ -70,4 +70,8 @@ Done == \A c \in Clients : tx[c].pc = "done"
 Next == \/ \E c \in Clients : Propose(c) \/ Insert(c) \/ Conflict(c) \/ Existing(c)
                               \/ Rollback(c) \/ Commit(c, TRUE) \/ Commit(c, FALSE)
         \/ Done /\ UNCHANGED vars
+
+\* At most one rollback before commit and one lost acknowledgement per caller.
+\* With these finite faults, weak fairness of any progress suffices.
+Spec == Init /\ [][Next]_vars /\ WF_vars(Next)
 =============================================================================
