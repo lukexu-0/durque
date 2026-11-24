@@ -58,4 +58,11 @@ Commit(c, loseAck) ==
     /\ tx' = [tx EXCEPT ![c] = IF loseAck THEN Empty ELSE
                    [Empty EXCEPT !.pc = "done", !.reply = t.reply]]
     /\ UNCHANGED aborted
+
+Rollback(c) ==
+    /\ tx[c].pc \in {"insert", "reread", "ready"}
+    /\ c \notin aborted /\ lost[c] = <<>>
+    /\ tx' = [tx EXCEPT ![c] = Empty]
+    /\ aborted' = aborted \cup {c}
+    /\ UNCHANGED <<runs, pins, outbox, lost>>
 =============================================================================
