@@ -12,4 +12,8 @@ vars == <<tx, runs, pins, outbox, aborted, lost>>
 Empty == [pc |-> "start", pin |-> {}, created |-> {}, reply |-> <<>>]
 \* Fresh symbolic UUID on retry after rollback. An uncommitted reply isn't durable.
 Proposal(c) == [id |-> <<c, c \in aborted>>, version |-> Latest(c)]
+
+Init == /\ tx = [c \in Clients |-> Empty]
+        /\ runs = {} /\ pins = {} /\ outbox = <<>>
+        /\ aborted = {} /\ lost = [c \in Clients |-> <<>>]
 =============================================================================
