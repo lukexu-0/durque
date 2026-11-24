@@ -79,4 +79,5 @@ Recovered == <>Done
 OnePublication ==
     /\ Cardinality(runs) <= 1
     /\ \A r \in runs : r = Proposal(r.id[1]) /\ r.version \in pins
+NoLeakedPin == pins \subseteq {r.version : r \in runs}
 =============================================================================
