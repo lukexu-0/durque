@@ -74,4 +74,9 @@ Next == \/ \E c \in Clients : Propose(c) \/ Insert(c) \/ Conflict(c) \/ Existing
 \* At most one rollback before commit and one lost acknowledgement per caller.
 \* With these finite faults, weak fairness of any progress suffices.
 Spec == Init /\ [][Next]_vars /\ WF_vars(Next)
+Recovered == <>Done
+
+OnePublication ==
+    /\ Cardinality(runs) <= 1
+    /\ \A r \in runs : r = Proposal(r.id[1]) /\ r.version \in pins
 =============================================================================
