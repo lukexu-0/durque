@@ -82,4 +82,7 @@ OnePublication ==
 NoLeakedPin == pins \subseteq {r.version : r \in runs}
 AtomicOutbox ==
     IF runs = {} THEN outbox = <<>> ELSE \A r \in runs : outbox = <<r.id>>
+PrivateUntilCommit ==
+    \A c \in Clients : /\ tx[c].pin \cap pins = {}
+                       /\ tx[c].created # {} => runs = {}
 =============================================================================
