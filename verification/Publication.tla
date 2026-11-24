@@ -45,4 +45,17 @@ Existing(c) ==
     /\ tx[c].pc \in {"start", "reread"}
     /\ \E r \in runs : tx' = [tx EXCEPT ![c].reply = r.id, ![c].pc = "ready"]
     /\ Private
+
+\* Caller owns commit. Its outbox uses a unique run ID (not arbitrary external
+\* I/O). A lost acknowledgement retries the same request in a new transaction.
+Commit(c, loseAck) ==
+    LET t == tx[c] IN
+    /\ t.pc = "ready" /\ (loseAck => lost[c] = <<>>)
+    /\ runs' = runs \cup t.created
+    /\ pins' = pins \cup t.pin
+    /\ outbox' = IF outbox = <<t.reply>> THEN outbox ELSE Append(outbox, t.reply)
+    /\ lost' = IF loseAck THEN [lost EXCEPT ![c] = t.reply] ELSE lost
+    /\ tx' = [tx EXCEPT ![c] = IF loseAck THEN Empty ELSE
+                   [Empty EXCEPT !.pc = "done", !.reply = t.reply]]
+    /\ UNCHANGED aborted
 =============================================================================
