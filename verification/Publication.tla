@@ -18,4 +18,10 @@ Init == /\ tx = [c \in Clients |-> Empty]
         /\ aborted = {} /\ lost = [c \in Clients |-> <<>>]
 
 Private == UNCHANGED <<runs, pins, outbox, aborted, lost>>
+
+\* Submissions.create: first existing() missed; publish a transaction-local pin.
+Propose(c) ==
+    /\ tx[c].pc = "start" /\ runs = {}
+    /\ tx' = [tx EXCEPT ![c].pin = {Latest(c)}, ![c].pc = "insert"]
+    /\ Private
 =============================================================================
