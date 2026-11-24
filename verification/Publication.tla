@@ -24,4 +24,12 @@ Propose(c) ==
     /\ tx[c].pc = "start" /\ runs = {}
     /\ tx' = [tx EXCEPT ![c].pin = {Latest(c)}, ![c].pc = "insert"]
     /\ Private
+
+\* ON CONFLICT waits while another transaction holds the unique run key.
+Insert(c) ==
+    /\ tx[c].pc = "insert" /\ runs = {}
+    /\ \A d \in Clients : tx[d].created = {}
+    /\ tx' = [tx EXCEPT ![c].created = {Proposal(c)},
+                        ![c].reply = Proposal(c).id, ![c].pc = "ready"]
+    /\ Private
 =============================================================================
