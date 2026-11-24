@@ -67,4 +67,7 @@ Rollback(c) ==
     /\ UNCHANGED <<runs, pins, outbox, lost>>
 
 Done == \A c \in Clients : tx[c].pc = "done"
+Next == \/ \E c \in Clients : Propose(c) \/ Insert(c) \/ Conflict(c) \/ Existing(c)
+                              \/ Rollback(c) \/ Commit(c, TRUE) \/ Commit(c, FALSE)
+        \/ Done /\ UNCHANGED vars
 =============================================================================
