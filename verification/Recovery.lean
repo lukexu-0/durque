@@ -59,4 +59,20 @@ theorem forkExactly (k : Key) (cut : Nat) (rs : List (Receipt (Key := Key))) :
     exact ⟨n, hp.2.2, hp.1⟩
   · rintro ⟨n, le, mem⟩
     exact ⟨⟨k, n, false⟩, by simp [mem, le], rfl⟩
+
+theorem nestedFork (rs : List (Receipt (Key := Key))) (cut later : Nat) (positive : 0 < later) :
+    inheritAt later (inheritAt cut rs) = inheritAt cut rs := by
+  induction rs with
+  | nil => rfl
+  | cons r rs ih =>
+    unfold inheritAt at *
+    have h : 1 ≤ later := positive
+    cases r with
+    | mk k n u =>
+      cases u <;> by_cases hn : n ≤ cut <;> simp_all
+
+#print axioms seekEqualsReplay
+#print axioms noFutureLeaks
+#print axioms forkExactly
+#print axioms nestedFork
 end Durque.Recovery
