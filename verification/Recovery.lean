@@ -10,4 +10,9 @@ abbrev Delta (K V : Type) := K → Option V
 
 def applyDelta (s : Snapshot Key Value) (d : Delta Key Value) : Snapshot Key Value :=
   fun k => (d k).getD (s k)
+
+-- Runs.view does an indexed backwards lookup per step, not a forward replay.
+def newest (k : Key) : List (Delta Key Value) → Option Value
+  | [] => none
+  | d :: rest => (d k).or (newest k rest)
 end Durque.Recovery
