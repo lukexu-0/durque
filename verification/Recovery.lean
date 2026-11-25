@@ -6,4 +6,5 @@ namespace Durque.Recovery
 -- through a chronological sequence of sparse changes on this immutable domain.
 variable {Key Value : Type}
 abbrev Snapshot (K V : Type) := K → V
+abbrev Delta (K V : Type) := K → Option V
 end Durque.Recovery
