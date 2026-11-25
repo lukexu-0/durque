@@ -85,4 +85,9 @@ AtomicOutbox ==
 PrivateUntilCommit ==
     \A c \in Clients : /\ tx[c].pin \cap pins = {}
                        /\ tx[c].created # {} => runs = {}
+StableReplay ==
+    LET ids == {r.id : r \in runs} IN
+    \A c \in Clients :
+        /\ lost[c] # <<>> => lost[c] \in ids
+        /\ (tx[c].pc \in {"ready", "done"} /\ tx[c].created = {}) => tx[c].reply \in ids
 =============================================================================
