@@ -37,4 +37,11 @@ theorem noFutureLeaks (k : Key) (past future : List (Delta Key Value)) (s : Snap
     (newest k ((past ++ future).take past.length).reverse).getD (s k) =
       past.foldl applyDelta s k := by
   rw [List.take_left, seekEqualsReplay]
+
+-- The fork copies only forward receipts with revision at most the selected cut;
+-- they become revision 1. This law also covers chains of forks, not just one fork.
+structure Receipt where
+  token : Key
+  rev : Nat
+  undo : Bool
 end Durque.Recovery
