@@ -47,4 +47,16 @@ structure Receipt where
 
 def inheritAt (cut : Nat) (rs : List (Receipt (Key := Key))) :=
   (rs.filter fun r => !r.undo && r.rev ≤ cut).map fun r => {r with rev := 1}
+
+theorem forkExactly (k : Key) (cut : Nat) (rs : List (Receipt (Key := Key))) :
+    ⟨k, 1, false⟩ ∈ inheritAt cut rs ↔ ∃ n ≤ cut, (⟨k, n, false⟩ : Receipt) ∈ rs := by
+  rw [inheritAt, List.mem_map]
+  constructor
+  · rintro ⟨⟨token, n, u⟩, hp, he⟩
+    rw [List.mem_filter] at hp
+    simp at he hp
+    rcases he with ⟨rfl, rfl⟩
+    exact ⟨n, hp.2.2, hp.1⟩
+  · rintro ⟨n, le, mem⟩
+    exact ⟨⟨k, n, false⟩, by simp [mem, le], rfl⟩
 end Durque.Recovery
