@@ -30,4 +30,11 @@ theorem seekEqualsReplay (k : Key) (log : List (Delta Key Value)) (s : Snapshot 
     rw [List.reverse_cons, seekAppend, List.foldl_cons, ← ih]
     simp only [newest, applyDelta]
     cases newest k log.reverse <;> cases d k <;> rfl
+
+-- A second READ COMMITTED statement may observe arbitrary newer revisions. The
+-- saved header revision must cap each probe, including when forking at that cut.
+theorem noFutureLeaks (k : Key) (past future : List (Delta Key Value)) (s : Snapshot Key Value) :
+    (newest k ((past ++ future).take past.length).reverse).getD (s k) =
+      past.foldl applyDelta s k := by
+  rw [List.take_left, seekEqualsReplay]
 end Durque.Recovery
