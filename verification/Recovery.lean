@@ -7,4 +7,7 @@ namespace Durque.Recovery
 variable {Key Value : Type}
 abbrev Snapshot (K V : Type) := K → V
 abbrev Delta (K V : Type) := K → Option V
+
+def applyDelta (s : Snapshot Key Value) (d : Delta Key Value) : Snapshot Key Value :=
+  fun k => (d k).getD (s k)
 end Durque.Recovery
