@@ -15,4 +15,10 @@ def applyDelta (s : Snapshot Key Value) (d : Delta Key Value) : Snapshot Key Val
 def newest (k : Key) : List (Delta Key Value) → Option Value
   | [] => none
   | d :: rest => (d k).or (newest k rest)
+
+theorem seekAppend (k : Key) (xs ys : List (Delta Key Value)) :
+    newest k (xs ++ ys) = (newest k xs).or (newest k ys) := by
+  induction xs with
+  | nil => rfl
+  | cons d xs ih => simp only [List.cons_append, newest, ih]; cases d k <;> rfl
 end Durque.Recovery
