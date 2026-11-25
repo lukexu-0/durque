@@ -44,4 +44,7 @@ structure Receipt where
   token : Key
   rev : Nat
   undo : Bool
+
+def inheritAt (cut : Nat) (rs : List (Receipt (Key := Key))) :=
+  (rs.filter fun r => !r.undo && r.rev ≤ cut).map fun r => {r with rev := 1}
 end Durque.Recovery
