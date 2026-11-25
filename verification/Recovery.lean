@@ -21,4 +21,13 @@ theorem seekAppend (k : Key) (xs ys : List (Delta Key Value)) :
   induction xs with
   | nil => rfl
   | cons d xs ih => simp only [List.cons_append, newest, ih]; cases d k <;> rfl
+
+theorem seekEqualsReplay (k : Key) (log : List (Delta Key Value)) (s : Snapshot Key Value) :
+    (newest k log.reverse).getD (s k) = log.foldl applyDelta s k := by
+  induction log generalizing s with
+  | nil => rfl
+  | cons d log ih =>
+    rw [List.reverse_cons, seekAppend, List.foldl_cons, ← ih]
+    simp only [newest, applyDelta]
+    cases newest k log.reverse <;> cases d k <;> rfl
 end Durque.Recovery
