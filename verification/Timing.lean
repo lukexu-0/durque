@@ -66,4 +66,10 @@ theorem watchdog (request sample reply ttl : Nat) (sent : request ≤ sample) (r
 
 -- The adaptive limiter clamps decreases, grows only when below max, and resets on health changes.
 inductive Signal where | congested | fastBatch | hold | healthChange
+
+def adapt (lo hi n : Nat) : Signal → Nat
+  | .congested => max lo (n / 2)
+  | .fastBatch => if n < hi then n + 1 else n
+  | .hold => n
+  | .healthChange => lo
 end Durque.Timing
