@@ -58,4 +58,9 @@ theorem cascadeDown {c d t i j k : Nat} (a : Placed c d i) (b : Placed c t j)
   obtain ⟨delta, rfl⟩ := Nat.exists_eq_add_of_le notDown
   rw [Nat.pow_add, ← Nat.div_div_eq_div_mul, ← Nat.div_div_eq_div_mul] at inc
   exact Nat.not_le_of_gt inc (Nat.div_le_div_right td)
+
+-- WorkerPool.arm: using the response time instead admits a stale-action interval.
+-- Assume both clocks measure elapsed time at the same rate, not the same epoch.
+theorem watchdog (request sample reply ttl : Nat) (sent : request ≤ sample) (received : sample < reply) :
+    request + ttl ≤ sample + ttl ∧ sample + ttl < reply + ttl := by omega
 end Durque.Timing
