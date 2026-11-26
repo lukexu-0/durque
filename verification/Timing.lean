@@ -72,4 +72,18 @@ def adapt (lo hi n : Nat) : Signal → Nat
   | .fastBatch => if n < hi then n + 1 else n
   | .hold => n
   | .healthChange => lo
+
+theorem limitBound (lo hi n : Nat) (signals : List Signal) (lower : lo ≤ n) (upper : n ≤ hi) :
+    let final := signals.foldl (adapt lo hi) n
+    lo ≤ final ∧ final ≤ hi := by
+  induction signals generalizing n with
+  | nil => exact ⟨lower, upper⟩
+  | cons s ss ih =>
+    apply ih <;> cases s <;> simp [adapt] <;> grind
+
+#print axioms noSkippedDeadline
+#print axioms untouched
+#print axioms cascadeDown
+#print axioms watchdog
+#print axioms limitBound
 end Durque.Timing
