@@ -63,4 +63,7 @@ theorem cascadeDown {c d t i j k : Nat} (a : Placed c d i) (b : Placed c t j)
 -- Assume both clocks measure elapsed time at the same rate, not the same epoch.
 theorem watchdog (request sample reply ttl : Nat) (sent : request ≤ sample) (received : sample < reply) :
     request + ttl ≤ sample + ttl ∧ sample + ttl < reply + ttl := by omega
+
+-- The adaptive limiter clamps decreases, grows only when below max, and resets on health changes.
+inductive Signal where | congested | fastBatch | hold | healthChange
 end Durque.Timing
