@@ -32,4 +32,14 @@ theorem noSkippedDeadline {c d t i j : Nat} (a : Placed c d i) (b : Placed c t j
   · have impossible := sameHigh b.1 larger
     have inc := a.2
     omega
+
+-- An occupied slot not visited by cascade still represents the correct digit.
+-- Cancellation may recompute its slot from the new cursor without moving it.
+theorem untouched {c d t i j : Nat} (a : Placed c d i) (b : Placed c t j)
+    (later : slot t j < slot d i) : Placed t d i := by
+  rcases Nat.lt_trichotomy i j with smaller | rfl | larger
+  · unfold slot at later; omega
+  · exact ⟨b.1.symm.trans a.1, Nat.lt_of_not_ge (fun h => Nat.not_le_of_gt later ((digits a b).mpr h))⟩
+  · exact ⟨(sameHigh b.1 (Nat.succ_le_succ (Nat.le_of_lt larger))).symm.trans a.1,
+      (sameHigh b.1 larger) ▸ a.2⟩
 end Durque.Timing
