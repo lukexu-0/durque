@@ -20,4 +20,16 @@ private theorem digits {c d t i : Nat} (a : Placed c d i) (b : Placed c t i) :
   rw [Nat.pow_succ, ← Nat.div_div_eq_div_mul, ← Nat.div_div_eq_div_mul] at same
   unfold slot
   omega
+
+-- Cascade visits occupied slots through slot(target), inclusive. None of the
+-- due timers can lie beyond that prefix, no matter how long the clock jumped.
+theorem noSkippedDeadline {c d t i j : Nat} (a : Placed c d i) (b : Placed c t j) (due : d ≤ t) :
+    slot d i ≤ slot t j := by
+  have le : d / 64 ^ i ≤ t / 64 ^ i := Nat.div_le_div_right due
+  rcases Nat.lt_trichotomy i j with smaller | rfl | larger
+  · unfold slot; omega
+  · exact (digits a b).mpr le
+  · have impossible := sameHigh b.1 larger
+    have inc := a.2
+    omega
 end Durque.Timing
