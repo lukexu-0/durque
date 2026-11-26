@@ -42,4 +42,20 @@ theorem untouched {c d t i j : Nat} (a : Placed c d i) (b : Placed c t j)
   · exact ⟨b.1.symm.trans a.1, Nat.lt_of_not_ge (fun h => Nat.not_le_of_gt later ((digits a b).mpr h))⟩
   · exact ⟨(sameHigh b.1 (Nat.succ_le_succ (Nat.le_of_lt larger))).symm.trans a.1,
       (sameHigh b.1 larger) ▸ a.2⟩
+
+-- A still-future timer that did move must be reinserted strictly lower.
+theorem cascadeDown {c d t i j k : Nat} (a : Placed c d i) (b : Placed c t j)
+    (visited : slot d i ≤ slot t j) (again : Placed t d k) : k < i := by
+  have inc := again.2
+  have later : t ≤ d := Nat.le_of_not_gt fun h =>
+    Nat.not_le_of_gt inc (Nat.div_le_div_right (Nat.le_of_lt h))
+  have before := noSkippedDeadline b a later
+  have eq : i = j := by unfold slot at visited before; omega
+  subst j
+  have td := (digits a b).mp visited
+  apply Nat.lt_of_not_ge
+  intro notDown
+  obtain ⟨delta, rfl⟩ := Nat.exists_eq_add_of_le notDown
+  rw [Nat.pow_add, ← Nat.div_div_eq_div_mul, ← Nat.div_div_eq_div_mul] at inc
+  exact Nat.not_le_of_gt inc (Nat.div_le_div_right td)
 end Durque.Timing
