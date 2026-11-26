@@ -13,4 +13,11 @@ private theorem sameHigh {a b i j : Nat} (h : a / 64 ^ i = b / 64 ^ i) (le : i �
     a / 64 ^ j = b / 64 ^ j := by
   obtain ⟨k, rfl⟩ := Nat.exists_eq_add_of_le le
   rw [Nat.pow_add, ← Nat.div_div_eq_div_mul, ← Nat.div_div_eq_div_mul, h]
+
+private theorem digits {c d t i : Nat} (a : Placed c d i) (b : Placed c t i) :
+    slot d i ≤ slot t i ↔ d / 64 ^ i ≤ t / 64 ^ i := by
+  have same := a.1.symm.trans b.1
+  rw [Nat.pow_succ, ← Nat.div_div_eq_div_mul, ← Nat.div_div_eq_div_mul] at same
+  unfold slot
+  omega
 end Durque.Timing
