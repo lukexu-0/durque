@@ -1,0 +1,44 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+# The application itself has no dependency on either prover. Never resolve 'latest' in CI.
+mkdir -p .durque
+root=$PWD
+cache=$root/.durque
+tmp=$(mktemp -d "$cache/prove.XXXXXXXX")
+trap 'rm -rf "$tmp"' EXIT
+jar=$cache/tla2tools.jar
+fetch() {
+    if [[ ! -f "$2" ]]; then
+        curl -fsSL --retry 2 -o "$tmp/download" "$1"
+        mv "$tmp/download" "$2"
+    fi
+    echo "$3  $2" | shasum -a 256 -c -
+}
+fetch https://github.com/tlaplus/tlaplus/releases/download/v1.8.0/tla2tools.jar "$jar" \
+    660e7b331afbf57249801377f8352d12d953c838bf94e1dedd6b4c42bc6766c8
+
+version=4.37.1
+lean=${LEAN:-$cache/lean/bin/lean}
+if [[ ! -x $lean ]]; then
+    case $(uname -sm) in
+        'Linux x86_64') platform=linux; sha=dd354d8f12414de3ca9c53290c70c38f4272bd6d6c9b659da24fd3438873bea1 ;;
+        'Darwin arm64') platform=darwin_aarch64; sha=0df6123af7fc756bd9f5688afebf700f1bf6412d997e581b27e341afb45c8a75 ;;
+        *) echo "Set LEAN to the path of a Lean $version executable" >&2; exit 1 ;;
+    esac
+    archive=lean-$version-$platform.tar.zst
+    fetch "https://github.com/leanprover/lean4/releases/download/v$version/$archive" "$tmp/$archive" "$sha"
+    mkdir "$tmp/lean"
+    zstd -dc "$tmp/$archive" | tar -xf - --strip-components 1 -C "$tmp/lean"
+    mv "$tmp/lean" "$cache/lean"
+fi
+"$lean" --version | grep -F "version $version,"
+for proof in verification/*.lean; do
+    "$lean" -DwarningAsError=true "$proof" | tee "$tmp/axioms"
+    if grep -Eq 'sorryAx|ofReduceBool|ofReduceNat' "$tmp/axioms"; then exit 1; fi
+done
+
+# Keep generated states and counterexample traces out of the source tree.
+cp verification/*.tla verification/*.cfg "$tmp/"
+cd "$tmp"
