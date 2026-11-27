@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.assertThatIllegalArgumentException
 
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.Random;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
@@ -83,6 +84,42 @@ class AdaptiveConcurrencyTest {
     }
 
     @Test
+    void onlySamplesInTheCurrentHealthyPeriodAffectAdmissions() {
+        var random = new Random(0xA1D);
+        for (int trial = 0; trial < 100; trial++) {
+            int min = random.nextInt(1, 17);
+            int max = min + random.nextInt(16);
+            Duration target = Duration.ofNanos(random.nextLong(1, Long.MAX_VALUE));
+            var controller = new AdaptiveConcurrency(min, max, target);
+            var fresh = new AdaptiveConcurrency(min, max, target);
+            boolean healthy = true;
+            for (int i = 0; i < 256; i++) {
+                if (random.nextInt(12) == 0) {
+                    boolean next = random.nextBoolean();
+                    controller.healthy(next);
+                    if (healthy != next) {
+                        fresh = new AdaptiveConcurrency(min, max, target);
+                        healthy = next;
+                    }
+                } else {
+                    Duration elapsed =
+                            switch (random.nextInt(8)) {
+                                case 0 -> Duration.ofSeconds(Long.MAX_VALUE);
+                                case 1 -> target;
+                                default -> Duration.ZERO;
+                            };
+                    boolean success = random.nextInt(10) != 0;
+                    controller.record(elapsed, success);
+                    if (healthy) {
+                        fresh.record(elapsed, success);
+                    }
+                }
+                assertThat(controller.limit()).isBetween(min, max).isEqualTo(fresh.limit());
+            }
+        }
+    }
+
+    @Test
     void simultaneousCompletionsAndHealthUpdatesStayWithinBounds() throws Exception {
         var controller = new AdaptiveConcurrency(3, 9, TARGET);
         var start = new CountDownLatch(1);
@@ -132,10 +169,12 @@ class AdaptiveConcurrencyTest {
         assertThatIllegalArgumentException()
                 .isThrownBy(() -> new AdaptiveConcurrency(1, 2, Duration.ZERO));
         assertThatIllegalArgumentException().isThrownBy(() -> new AdaptiveConcurrency(1, 2, null));
-        var controller = new AdaptiveConcurrency(1, 2, TARGET);
-        assertThatIllegalArgumentException()
-                .isThrownBy(() -> controller.record(Duration.ofNanos(-1), true));
-        assertThatIllegalArgumentException().isThrownBy(() -> controller.record(null, true));
+        for (int max : new int[] {1, 2}) {
+            var controller = new AdaptiveConcurrency(1, max, TARGET);
+            assertThatIllegalArgumentException()
+                    .isThrownBy(() -> controller.record(Duration.ofNanos(-1), true));
+            assertThatIllegalArgumentException().isThrownBy(() -> controller.record(null, true));
+        }
     }
 
     private static void repeat(
