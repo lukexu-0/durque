@@ -1,12 +1,24 @@
 package io.durque;
 
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 
 /** Pure orchestration over a consistent snapshot, shared by durable execution and simulation. */
 public final class Planner {
     private Planner() {}
+
+    private static final Plan[] UNCHANGED =
+            Arrays.stream(RunStatus.values())
+                    .map(status -> new Plan(status, Map.of()))
+                    .toArray(Plan[]::new);
+
+    // Only the planner owns these maps. Publishing a plan transfers ownership permanently.
+    private static final class Changes extends LinkedHashMap<String, StepStatus> {
+        private static final long serialVersionUID = 1L;
+    }
 
     /** The next run status and only the steps whose status must change. */
     public record Plan(RunStatus status, Map<String, StepStatus> changes) {
@@ -17,7 +29,10 @@ public final class Planner {
             changes =
                     changes.isEmpty()
                             ? Map.of()
-                            : Collections.unmodifiableMap(new LinkedHashMap<>(changes));
+                            : Collections.unmodifiableMap(
+                                    changes instanceof Changes
+                                            ? changes
+                                            : new LinkedHashMap<>(changes));
         }
     }
 
@@ -27,56 +42,60 @@ public final class Planner {
             throw new IllegalArgumentException("workflow, status and steps are required");
         }
         if (status.terminal()) {
-            return new Plan(status, Map.of());
+            return UNCHANGED[status.ordinal()];
         }
         if (steps.size() != workflow.steps().size()) {
             throw new IllegalArgumentException("snapshot does not match workflow");
         }
-        boolean failed = false;
-        for (String name : workflow.steps().keySet()) {
+        Changes changes = null;
+        boolean compensating = status == RunStatus.COMPENSATING;
+        boolean done = true;
+        for (Step step : workflow.steps().values()) {
+            String name = step.name();
             StepView view = steps.get(name);
             if (view == null || !name.equals(view.name())) {
                 throw new IllegalArgumentException("missing or mismatched step: " + name);
             }
-            failed |= view.status() == StepStatus.FAILED;
-        }
-        if (failed || status == RunStatus.COMPENSATING) {
-            return compensate(workflow, status, steps);
-        }
-        return forward(workflow, steps);
-    }
-
-    private static Plan forward(Workflow workflow, Map<String, StepView> steps) {
-        var changes = new LinkedHashMap<String, StepStatus>();
-        boolean done = true;
-        for (Step step : workflow.steps().values()) {
-            StepStatus status = steps.get(step.name()).status();
-            if (status == StepStatus.WAITING) {
-                status = resolve(step, steps, changes);
-                if (status != StepStatus.WAITING) {
-                    changes.put(step.name(), status);
+            StepStatus current = view.status();
+            compensating |= current == StepStatus.FAILED;
+            // Even when unwinding, every view must still pass validation.
+            if (!compensating && current == StepStatus.WAITING) {
+                current = resolve(step.inputs, steps, changes);
+                if (current != StepStatus.WAITING) {
+                    if (changes == null) {
+                        changes = new Changes();
+                    }
+                    changes.put(name, current);
                 }
             }
-            done &= status == StepStatus.SUCCEEDED || status == StepStatus.SKIPPED;
+            done &= current == StepStatus.SUCCEEDED || current == StepStatus.SKIPPED;
         }
-        return new Plan(done ? RunStatus.SUCCEEDED : RunStatus.RUNNING, changes);
+        if (compensating) {
+            return compensate(workflow, status, steps);
+        }
+        RunStatus next = done ? RunStatus.SUCCEEDED : RunStatus.RUNNING;
+        return changes == null ? UNCHANGED[next.ordinal()] : new Plan(next, changes);
     }
 
     private static StepStatus resolve(
-            Step step, Map<String, StepView> steps, Map<String, StepStatus> changes) {
-        boolean reachable = step.dependencies().isEmpty();
+            List<Step.Input> inputs, Map<String, StepView> steps, Changes changes) {
+        boolean reachable = inputs.isEmpty();
         boolean matches = true;
-        for (String name : step.dependencies()) {
-            StepView predecessor = steps.get(name);
-            // Earlier nodes in topological order may already have been skipped in this plan.
-            StepStatus status = changes.getOrDefault(name, predecessor.status());
+        for (int i = 0; i < inputs.size(); i++) {
+            var input = inputs.get(i);
+            StepView predecessor = steps.get(input.name());
+            StepStatus status = predecessor.status();
+            // Only a skip can settle a waiting predecessor in this same pass.
+            if (status == StepStatus.WAITING && changes != null) {
+                status = changes.get(input.name());
+            }
             if (status != StepStatus.SUCCEEDED && status != StepStatus.SKIPPED) {
                 return StepStatus.WAITING;
             }
             reachable |= status == StepStatus.SUCCEEDED;
-            String condition = step.conditions().get(name);
-            if (condition != null
-                    && (status != StepStatus.SUCCEEDED || !condition.equals(predecessor.route()))) {
+            if (input.route() != null
+                    && (status != StepStatus.SUCCEEDED
+                            || !input.route().equals(predecessor.route()))) {
                 matches = false;
             }
         }
@@ -85,7 +104,7 @@ public final class Planner {
 
     private static Plan compensate(
             Workflow workflow, RunStatus status, Map<String, StepView> steps) {
-        var changes = new LinkedHashMap<String, StepStatus>();
+        var changes = new Changes();
         boolean active = false;
         String next = null;
         for (Step step : workflow.steps().values()) {
@@ -93,7 +112,7 @@ public final class Planner {
             switch (view.status()) {
                 case WAITING, READY, RUNNING -> changes.put(step.name(), StepStatus.CANCELLED);
                 case COMPENSATION_FAILED -> {
-                    return new Plan(RunStatus.COMPENSATION_FAILED, Map.of());
+                    return UNCHANGED[RunStatus.COMPENSATION_FAILED.ordinal()];
                 }
                 case COMPENSATION_READY, COMPENSATING -> active = true;
                 case SUCCEEDED -> {
