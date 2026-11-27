@@ -42,3 +42,7 @@ done
 # Keep generated states and counterexample traces out of the source tree.
 cp verification/*.tla verification/*.cfg "$tmp/"
 cd "$tmp"
+tlc() {
+    "${JAVA_HOME:+$JAVA_HOME/bin/}java" -XX:+UseParallelGC -Xmx768m -cp "$jar" tlc2.TLC \
+        -workers 1 -cleanup -config "$2.cfg" "$1" > "$2.log" 2>&1
+}
