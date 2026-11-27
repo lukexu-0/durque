@@ -39,11 +39,17 @@ public final class AdaptiveConcurrency {
     }
 
     /** Record one completed attempt, including failed attempts. */
-    public synchronized void record(Duration elapsed, boolean success) {
+    public void record(Duration elapsed, boolean success) {
         if (elapsed == null || elapsed.isNegative()) {
             throw new IllegalArgumentException("Elapsed time must be non-negative");
         }
-        if (!healthy || min == max) {
+        if (min != max) {
+            sample(elapsed, success);
+        }
+    }
+
+    private synchronized void sample(Duration elapsed, boolean success) {
+        if (!healthy) {
             return;
         }
 
