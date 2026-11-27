@@ -2,6 +2,7 @@ package io.durque;
 
 import io.durque.internal.Text;
 import java.time.Duration;
+import java.time.temporal.ChronoUnit;
 
 public record WorkerConfig(
         String id,
@@ -21,6 +22,8 @@ public record WorkerConfig(
             throw new IllegalArgumentException(
                     "lease must be >=90ms; pollInterval and targetLatency >=1ms");
         }
+        // Dispatch stores whole milliseconds. The watchdog must not budget a longer interval.
+        lease = lease.truncatedTo(ChronoUnit.MILLIS);
     }
 
     public static WorkerConfig defaults(String id) {
