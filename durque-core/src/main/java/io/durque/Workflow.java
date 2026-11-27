@@ -125,10 +125,10 @@ public final class Workflow {
                             step.speculateAfter() == null ? -1 : step.speculateAfter().toMillis());
                     writeText(out, step.bucket());
                     out.writeInt(step.cost());
-                    out.writeInt(step.dependencies().size());
-                    for (String predecessor : step.dependencies()) {
-                        writeText(out, predecessor);
-                        writeText(out, step.conditions().get(predecessor));
+                    out.writeInt(step.inputs.size());
+                    for (var input : step.inputs) {
+                        writeText(out, input.name());
+                        writeText(out, input.route());
                     }
                 }
             }
