@@ -17,12 +17,15 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.time.Instant;
 import java.util.Arrays;
+import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 class PlannerTest {
     private static final Action ACTION =
@@ -109,6 +112,7 @@ class PlannerTest {
         assertThat(branch.status()).isEqualTo(RunStatus.RUNNING);
         assertThat(branch.changes())
                 .isEqualTo(Map.of("ship", READY, "pickup", SKIPPED, "notify", SKIPPED));
+        assertThat(branch.changes().keySet()).containsExactly("pickup", "notify", "ship");
         var joined =
                 plan(
                         workflow,
@@ -182,6 +186,82 @@ class PlannerTest {
                         routed("third", "approved"),
                         state("join", WAITING));
         assertThat(matching.changes()).isEqualTo(Map.of("join", READY));
+    }
+
+    @ParameterizedTest
+    @ValueSource(ints = {0, 1, 2, 3})
+    void joinsWaitForEveryBranchAndRequireEveryConfiguredRoute(int conditional) {
+        var join = step("join").after("left", "right");
+        if ((conditional & 1) != 0) {
+            join.when("left", "yes");
+        }
+        if ((conditional & 2) != 0) {
+            join.when("right", "yes");
+        }
+        var workflow =
+                Workflow.builder("gates", 1)
+                        .step(step("a"))
+                        .step(step("b"))
+                        .step(step("left").when("a", "open"))
+                        .step(step("right").when("b", "open"))
+                        .step(join)
+                        .step(step("tail").after("join"))
+                        .build();
+        for (var left : branchStates("left")) {
+            for (var right : branchStates("right")) {
+                var branches = List.of(left, right);
+                var result =
+                        plan(
+                                workflow,
+                                RunStatus.RUNNING,
+                                gate("a", left),
+                                gate("b", right),
+                                left,
+                                right,
+                                state("join", WAITING),
+                                state("tail", WAITING));
+                var expected = new LinkedHashMap<String, StepStatus>();
+                // WAITING here means its gate just closed; it settles exactly like a prior skip.
+                branches.stream()
+                        .filter(s -> s.status() == WAITING)
+                        .forEach(s -> expected.put(s.name(), SKIPPED));
+                if (branches.stream()
+                        .noneMatch(s -> s.status() == READY || s.status() == RUNNING)) {
+                    boolean live = branches.stream().anyMatch(s -> s.status() == SUCCEEDED);
+                    boolean allowed =
+                            ((conditional & 1) == 0 || "yes".equals(left.route()))
+                                    && ((conditional & 2) == 0 || "yes".equals(right.route()));
+                    expected.put("join", live && allowed ? READY : SKIPPED);
+                    if (expected.get("join") == SKIPPED) {
+                        expected.put("tail", SKIPPED);
+                    }
+                }
+                assertThat(result.changes())
+                        .as("branches %s", branches)
+                        .containsExactlyEntriesOf(expected);
+                assertThat(result.status())
+                        .isEqualTo(
+                                expected.containsKey("tail")
+                                        ? RunStatus.SUCCEEDED
+                                        : RunStatus.RUNNING);
+            }
+        }
+    }
+
+    private static List<StepView> branchStates(String name) {
+        return List.of(
+                state(name, WAITING),
+                state(name, SKIPPED),
+                state(name, READY),
+                state(name, RUNNING),
+                routed(name, null),
+                routed(name, "yes"),
+                routed(name, "no"));
+    }
+
+    private static StepView gate(String name, StepView branch) {
+        return routed(
+                name, branch.status() == WAITING || branch.status() == SKIPPED ? "closed" : "open");
     }
 
     @Test
@@ -295,6 +375,85 @@ class PlannerTest {
     @ParameterizedTest
     @EnumSource(
             value = RunStatus.class,
+            names = {"RUNNING", "COMPENSATING"})
+    void lateFailureDiscardsForwardWorkAndUnwindsOnlyOwnedEffectsInReverseOrder(RunStatus status) {
+        var workflow =
+                Workflow.builder("undo", 1)
+                        .step(step("a"))
+                        .step(step("reserve").compensate(ACTION))
+                        .step(step("charge").after("reserve").compensate(ACTION))
+                        .step(step("unmanaged"))
+                        .step(step("z"))
+                        .build();
+        for (var reserve : undoStates("reserve")) {
+            for (var charge : undoStates("charge")) {
+                var reverse = List.of(charge, reserve);
+                var result =
+                        plan(
+                                workflow,
+                                status,
+                                state("a", WAITING),
+                                reserve,
+                                charge,
+                                state("unmanaged", SUCCEEDED),
+                                state("z", FAILED));
+                if (reverse.stream().anyMatch(s -> s.status() == COMPENSATION_FAILED)) {
+                    assertThat(result)
+                            .isEqualTo(new Planner.Plan(RunStatus.COMPENSATION_FAILED, Map.of()));
+                    continue;
+                }
+                boolean busy =
+                        reverse.stream()
+                                .anyMatch(s ->
+                                        s.status() == COMPENSATION_READY
+                                                || s.status() == COMPENSATING);
+                var eligible =
+                        reverse.stream()
+                                .filter(s -> s.status() == SUCCEEDED && s.attempt() > 0)
+                                .findFirst();
+                var expected = new LinkedHashMap<String, StepStatus>();
+                expected.put("a", CANCELLED);
+                if (!busy) {
+                    eligible.ifPresent(s -> expected.put(s.name(), COMPENSATION_READY));
+                }
+                assertThat(result.changes())
+                        .as("reverse order %s", reverse)
+                        .containsExactlyEntriesOf(expected);
+                RunStatus exhausted =
+                        status == RunStatus.RUNNING ? RunStatus.FAILED : RunStatus.COMPENSATED;
+                assertThat(result.status())
+                        .isEqualTo(
+                                busy || eligible.isPresent() ? RunStatus.COMPENSATING : exhausted);
+            }
+        }
+    }
+
+    private static List<StepView> undoStates(String name) {
+        return List.of(
+                state(name, SUCCEEDED),
+                new StepView(name, SUCCEEDED, 0, "parent", null, null, null, null),
+                state(name, COMPENSATED),
+                state(name, COMPENSATION_READY),
+                state(name, COMPENSATING),
+                state(name, COMPENSATION_FAILED));
+    }
+
+    @Test
+    void publicPlansSnapshotCallerMapsAtEverySizeAndKeepEncounterOrder() {
+        var source = new LinkedHashMap<String, StepStatus>();
+        for (StepStatus status : StepStatus.values()) {
+            var plan = new Planner.Plan(RunStatus.RUNNING, source);
+            var expected = new LinkedHashMap<>(source);
+            source.put(status.name(), status);
+            assertThat(plan.changes()).containsExactlyEntriesOf(expected);
+            assertThatThrownBy(() -> plan.changes().put("late", READY))
+                    .isInstanceOf(UnsupportedOperationException.class);
+        }
+    }
+
+    @ParameterizedTest
+    @EnumSource(
+            value = RunStatus.class,
             names = {"SUCCEEDED", "FAILED", "COMPENSATED", "COMPENSATION_FAILED"})
     void terminalRunsNeverScheduleAnyWork(RunStatus status) {
         Workflow workflow =
@@ -315,6 +474,19 @@ class PlannerTest {
                                 workflow,
                                 RunStatus.RUNNING,
                                 Map.of("send", state("other", SUCCEEDED))));
+        var pair = Workflow.builder("pair", 1).step(step("a")).step(step("b")).build();
+        for (RunStatus status : List.of(RunStatus.RUNNING, RunStatus.COMPENSATING)) {
+            assertThatIllegalArgumentException()
+                    .isThrownBy(() ->
+                            Planner.advance(
+                                    pair,
+                                    status,
+                                    Map.of(
+                                            "a",
+                                            state("a", FAILED),
+                                            "b",
+                                            state("other", SUCCEEDED))));
+        }
     }
 
     private static Step.Builder step(String name) {
