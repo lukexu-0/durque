@@ -26,6 +26,21 @@ class StepTest {
     }
 
     @Test
+    void everyAttemptBacksOffLikeRepeatedCappedDoublingEvenBeyondTheShiftWidth() {
+        long cap = Duration.ofDays(1).toMillis();
+        for (long initial : new long[] {0, 1, 17, 999, cap / 2 - 1, cap / 2, cap / 2 + 1, cap}) {
+            Step step = configure(Step.named("send", RUN).retry(128, Duration.ofMillis(initial)));
+            long expected = initial;
+            for (int attempt = 1; attempt <= step.maxAttempts(); attempt++) {
+                assertThat(step.backoff(attempt))
+                        .as("initial %d, attempt %d", initial, attempt)
+                        .isEqualTo(Duration.ofMillis(expected));
+                expected = Math.min(cap, expected * 2);
+            }
+        }
+    }
+
+    @Test
     void zeroBackoffRemainsImmediateAndOtherTimersRetainMillisecondPrecision() {
         Step step =
                 configure(
