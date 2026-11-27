@@ -5,6 +5,9 @@ import static org.assertj.core.api.Assertions.assertThatIllegalArgumentException
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.time.Duration;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.NullSource;
@@ -28,7 +31,7 @@ class WorkflowTest {
         assertThat(workflow.steps().keySet()).containsExactly("reserve", "ship", "finish");
         Step snapshot = workflow.step("finish");
         assertThat(snapshot.cost()).isOne();
-        assertThat(snapshot.dependencies()).containsExactlyInAnyOrder("ship", "reserve");
+        assertThat(snapshot.dependencies()).containsExactly("reserve", "ship");
         assertThat(snapshot.conditions())
                 .containsOnlyKeys("reserve")
                 .containsEntry("reserve", "ok");
@@ -111,6 +114,43 @@ class WorkflowTest {
         assertThat(first.steps().keySet()).containsExactly("a", "z", "join");
         assertThat(second.steps().keySet()).containsExactly("a", "z", "join");
         assertThat(first.fingerprint()).matches("[0-9a-f]{64}").isEqualTo(second.fingerprint());
+    }
+
+    @Test
+    void graphIdentityAndSnapshotsIgnoreDependencyDeclarationOrderAndBuilderReuse() {
+        var names = List.of("x", "y", "z");
+        for (int count = 0; count <= names.size(); count++) {
+            var inputs = new ArrayList<>(names.subList(0, count));
+            var canonical = withInputs(inputs);
+            for (int permutation = 0; permutation < 6; permutation++) {
+                Collections.rotate(inputs, 1);
+                if (permutation == 3) {
+                    Collections.reverse(inputs);
+                }
+                var graph = withInputs(inputs);
+                assertThat(graph.fingerprint()).isEqualTo(canonical.fingerprint());
+                var join = graph.step("join");
+                assertThat(join.dependencies()).containsExactlyElementsOf(names.subList(0, count));
+                assertThat(join.conditions().keySet())
+                        .containsExactlyElementsOf(join.dependencies());
+                assertThatThrownBy(() -> join.conditions().put("extra", "route"))
+                        .isInstanceOf(UnsupportedOperationException.class);
+                assertThatThrownBy(() -> join.dependencies().add("extra"))
+                        .isInstanceOf(UnsupportedOperationException.class);
+            }
+        }
+    }
+
+    private static Workflow withInputs(List<String> inputs) {
+        var graph = Workflow.builder("ordered", 1);
+        var join = Step.named("join", RUN);
+        for (String name : inputs) {
+            graph.step(Step.named(name, RUN));
+            join.when(name, "route-" + name).after(name);
+        }
+        graph.step(join);
+        join.when("extra", "route").cost(2);
+        return graph.build();
     }
 
     @Test
