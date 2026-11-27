@@ -2,6 +2,7 @@ package io.durque;
 
 import java.time.Duration;
 import java.util.Collections;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
@@ -24,18 +25,29 @@ public final class Step {
     private final String bucket;
     private final int cost;
 
-    private Step(Builder builder) {
-        name = builder.name;
-        action = builder.action;
-        dependencies = Collections.unmodifiableSet(new TreeSet<>(builder.dependencies));
-        conditions = Collections.unmodifiableMap(new TreeMap<>(builder.conditions));
-        compensation = builder.compensation;
-        maxAttempts = builder.maxAttempts;
-        initialBackoff = builder.initialBackoff;
-        delay = builder.delay;
-        speculateAfter = builder.speculateAfter;
-        bucket = builder.bucket;
-        cost = builder.cost;
+    record Input(String name, String route) {}
+
+    final List<Input> inputs;
+
+    private Step(Builder b) {
+        name = b.name;
+        action = b.action;
+        dependencies =
+                b.dependencies.size() <= 1
+                        ? Set.copyOf(b.dependencies)
+                        : Collections.unmodifiableSet(new TreeSet<>(b.dependencies));
+        conditions =
+                b.conditions.size() <= 1
+                        ? Map.copyOf(b.conditions)
+                        : Collections.unmodifiableMap(new TreeMap<>(b.conditions));
+        inputs = dependencies.stream().map(id -> new Input(id, conditions.get(id))).toList();
+        compensation = b.compensation;
+        maxAttempts = b.maxAttempts;
+        initialBackoff = b.initialBackoff;
+        delay = b.delay;
+        speculateAfter = b.speculateAfter;
+        bucket = b.bucket;
+        cost = b.cost;
     }
 
     public static Builder named(String name, Action action) {
@@ -71,10 +83,10 @@ public final class Step {
         if (failedAttempt < 1) {
             throw new IllegalArgumentException("failedAttempt must be positive");
         }
-        if (failedAttempt == 1 || initialBackoff.isZero()) {
+        int shift = failedAttempt - 1;
+        if (shift == 0 || initialBackoff.isZero()) {
             return initialBackoff;
         }
-        int shift = failedAttempt - 1;
         long millis = initialBackoff.toMillis();
         if (shift >= Long.SIZE || millis > (MAX_BACKOFF.toMillis() >>> shift)) {
             return MAX_BACKOFF;
