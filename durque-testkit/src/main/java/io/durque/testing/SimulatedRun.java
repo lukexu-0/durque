@@ -1,0 +1,31 @@
+package io.durque.testing;
+
+import io.durque.Checkpointer;
+import io.durque.Planner;
+import io.durque.RunStatus;
+import io.durque.Step;
+import io.durque.StepContext;
+import io.durque.StepResult;
+import io.durque.StepStatus;
+import io.durque.StepView;
+import io.durque.Workflow;
+import io.durque.testing.Simulation.Attempt;
+import io.durque.testing.Simulation.Kind;
+import java.time.Duration;
+import java.time.Instant;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.Map;
+import java.util.Set;
+import java.util.UUID;
+
+/** One logical snapshot. Only the winning lease or the last failure settles a round. */
+final class SimulatedRun {
+    private final Simulation simulation;
+    private final UUID id;
+    private final Workflow workflow;
+    private final String input;
+    private final Map<String, StepView> steps;
+    private final Map<String, Set<String>> checkpoints = new HashMap<>();
+    private RunStatus status = RunStatus.RUNNING;
+}
