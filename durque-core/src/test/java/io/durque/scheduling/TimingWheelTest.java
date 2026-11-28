@@ -92,9 +92,7 @@ class TimingWheelTest {
                 case 0, 1, 2 -> {
                     Instant deadline =
                             now.plusNanos(random.nextLong(-25, 1L << random.nextInt(1, 31)));
-                    pending.remove(key);
-                    pending.put(key, deadline);
-                    wheel.schedule(key, deadline);
+                    schedule(wheel, pending, key, deadline);
                 }
                 case 3 -> assertThat(wheel.cancel(key)).isEqualTo(pending.remove(key) != null);
                 default -> {
@@ -105,6 +103,51 @@ class TimingWheelTest {
             assertThat(wheel.size()).isEqualTo(pending.size());
         }
         checkAdvance(wheel, pending, Instant.MAX);
+    }
+
+    @Test
+    void tiedDeadlinesKeepTheirOrderAcrossCascadesCancellationAndRollback() {
+        var random = new Random(0x71E);
+        for (int trial = 0; trial < 100; trial++) {
+            int level = random.nextInt(1, 11);
+            Instant boundary = START.plusNanos(4L << (6 * level));
+            if (trial % 5 == 0) {
+                boundary = START.plusNanos(Long.MAX_VALUE);
+            }
+            var wheel = new TimingWheel<Integer>(Duration.ofNanos(4), START);
+            var pending = new LinkedHashMap<Integer, Instant>();
+            Instant tie = boundary.plusNanos(2);
+            // Populate a distant slot, split it into exact deadlines, then roll the clock back.
+            for (Instant now :
+                    new Instant[] {boundary.minusNanos(1), boundary, START, tie, Instant.MAX}) {
+                for (int operation = 0; operation < 128; operation++) {
+                    int key = random.nextInt(64);
+                    switch (random.nextInt(6)) {
+                        case 0 ->
+                                assertThat(wheel.cancel(key))
+                                        .isEqualTo(pending.remove(key) != null);
+                        case 1 ->
+                                schedule(wheel, pending, key, tie.plusNanos(random.nextInt(-4, 5)));
+                        case 2 ->
+                                schedule(
+                                        wheel,
+                                        pending,
+                                        key,
+                                        Instant.MAX.minusNanos(random.nextInt(3)));
+                        default -> schedule(wheel, pending, key, tie);
+                    }
+                }
+                checkAdvance(wheel, pending, now);
+                assertThat(wheel.size()).isEqualTo(pending.size());
+            }
+        }
+    }
+
+    private static void schedule(
+            TimingWheel<Integer> wheel, Map<Integer, Instant> pending, int key, Instant deadline) {
+        pending.remove(key);
+        pending.put(key, deadline);
+        wheel.schedule(key, deadline);
     }
 
     private static void checkAdvance(
