@@ -28,4 +28,8 @@ final class SimulatedRun {
     private final Map<String, StepView> steps;
     private final Map<String, Set<String>> checkpoints = new HashMap<>();
     private RunStatus status = RunStatus.RUNNING;
+
+    RunStatus status() {
+        return status;
+    }
 }
