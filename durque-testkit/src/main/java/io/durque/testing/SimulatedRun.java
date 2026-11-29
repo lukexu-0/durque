@@ -36,4 +36,12 @@ final class SimulatedRun {
     Map<String, StepView> snapshot() {
         return Map.copyOf(steps);
     }
+
+    private void update(
+            StepView old, StepStatus next, int round, String progress, String error, Instant due) {
+        String name = old.name();
+        steps.put(
+                name,
+                new StepView(name, next, round, old.output(), old.route(), progress, error, due));
+    }
 }
