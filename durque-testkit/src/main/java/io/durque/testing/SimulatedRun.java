@@ -32,4 +32,8 @@ final class SimulatedRun {
     RunStatus status() {
         return status;
     }
+
+    Map<String, StepView> snapshot() {
+        return Map.copyOf(steps);
+    }
 }
