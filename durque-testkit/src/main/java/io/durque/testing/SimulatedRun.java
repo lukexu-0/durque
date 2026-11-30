@@ -143,6 +143,27 @@ final class SimulatedRun {
         plan();
     }
 
+    void fail(Step step, Attempt attempt, String reason) {
+        var old = steps.get(step.name());
+        boolean undo = attempt.compensating();
+        if (attempt.round() < step.maxAttempts()) {
+            Duration delay = step.backoff(attempt.round());
+            var next = undo ? StepStatus.COMPENSATION_READY : StepStatus.READY;
+            update(
+                    old,
+                    next,
+                    old.attempt(),
+                    old.checkpoint(),
+                    reason,
+                    simulation.schedule(step, delay));
+            simulation.record(Kind.RETRY, attempt, delay.toString());
+        } else {
+            var next = undo ? StepStatus.COMPENSATION_FAILED : StepStatus.FAILED;
+            update(old, next, old.attempt(), old.checkpoint(), reason, null);
+            plan();
+        }
+    }
+
     private void update(
             StepView old, StepStatus next, int round, String progress, String error, Instant due) {
         String name = old.name();
