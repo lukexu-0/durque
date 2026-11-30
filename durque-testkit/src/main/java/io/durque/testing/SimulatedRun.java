@@ -74,6 +74,18 @@ final class SimulatedRun {
         }
     }
 
+    Attempt claim(Step step, long fence, int worker) {
+        var old = steps.get(step.name());
+        boolean hedge = old.status() == StepStatus.RUNNING;
+        boolean undo = old.status() == StepStatus.COMPENSATION_READY;
+        int round = hedge ? old.attempt() : old.attempt() + 1;
+        if (!hedge) {
+            var next = undo ? StepStatus.COMPENSATING : StepStatus.RUNNING;
+            update(old, next, round, old.checkpoint(), null, null);
+        }
+        return new Attempt(step.name(), round, fence, worker, hedge, undo);
+    }
+
     void checkpoint(Attempt attempt, String progress) {
         String name = attempt.step();
         if (checkpoints.computeIfAbsent(name, key -> new HashSet<>()).add(progress)) {
