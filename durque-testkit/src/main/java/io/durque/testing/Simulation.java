@@ -5,25 +5,19 @@ import static io.durque.testing.Timeline.Phase.LINK;
 import static io.durque.testing.Timeline.Phase.RECONCILE;
 import static io.durque.testing.Timeline.Phase.WORK;
 
-import io.durque.Action;
-import io.durque.Planner;
 import io.durque.RunStatus;
 import io.durque.SqlEffect;
 import io.durque.Step;
-import io.durque.StepContext;
 import io.durque.StepResult;
-import io.durque.StepStatus;
 import io.durque.StepView;
 import io.durque.Workflow;
+import io.durque.internal.Text;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.InstantSource;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.HashMap;
-import java.util.HashSet;
-import java.util.Iterator;
-import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
@@ -84,10 +78,8 @@ public final class Simulation {
     private final UUID runId;
     private final Worker[] workers;
     private final List<Event> history = new ArrayList<>();
-    private final Map<String, StepView> steps = new LinkedHashMap<>();
-    private final Map<String, Set<String>> checkpoints = new HashMap<>();
-    private final Map<String, Timeline.Ticket> timers = new HashMap<>();
-    private final ArrayDeque<String> ready = new ArrayDeque<>();
+    private final Map<Step, Timeline.Ticket> timers = new HashMap<>();
+    private final ArrayDeque<Step> ready = new ArrayDeque<>();
     private final Set<Execution> active = new LinkedHashSet<>();
     private final List<Execution> delayedDuplicates = new ArrayList<>();
     private Timeline.Ticket dispatch;
@@ -99,9 +91,7 @@ public final class Simulation {
     private Function<Attempt, Duration> latency = attempt -> Duration.ofMillis(1);
     private Predicate<Attempt> failures = attempt -> false;
     private Duration duplicateDelay;
-    private Workflow workflow;
-    private String input;
-    private RunStatus status = RunStatus.RUNNING;
+    private SimulatedRun run;
 
     /** Workers are numbered from zero; each can run one action at a time. */
     public Simulation(long seed, int workers) {
@@ -121,7 +111,7 @@ public final class Simulation {
     }
 
     public Map<String, StepView> steps() {
-        return Map.copyOf(steps);
+        return run == null ? Map.of() : run.snapshot();
     }
 
     public List<Event> history() {
@@ -208,14 +198,12 @@ public final class Simulation {
 
     public Simulation start(Workflow workflow, String input) {
         configuring();
-        this.input = Objects.requireNonNull(input);
-        this.workflow = Objects.requireNonNull(workflow);
-        for (String name : workflow.steps().keySet()) {
-            steps.put(
-                    name, new StepView(name, StepStatus.WAITING, 0, null, null, null, null, null));
-        }
-        record(Kind.RUN_STATUS, null, status.name());
-        plan();
+        run =
+                new SimulatedRun(
+                        this,
+                        runId,
+                        Objects.requireNonNull(workflow),
+                        Objects.requireNonNull(input));
         return this;
     }
 
@@ -230,7 +218,7 @@ public final class Simulation {
     }
 
     private RunStatus drive(Instant until) {
-        if (workflow == null) {
+        if (run == null) {
             throw new IllegalStateException("Start a workflow first");
         }
         if (driving) {
@@ -239,14 +227,14 @@ public final class Simulation {
         driving = true;
         try {
             time.advance(until);
-            return status;
+            return run.status();
         } finally {
             driving = false;
         }
     }
 
     private void configuring() {
-        if (workflow != null) {
+        if (run != null) {
             throw new IllegalStateException("Simulation already started");
         }
     }
@@ -265,70 +253,22 @@ public final class Simulation {
         return workers[id];
     }
 
-    private void record(Kind kind, Execution job, String detail) {
-        history.add(new Event(time.instant(), kind, job == null ? null : job.attempt, detail));
+    void record(Kind kind, Attempt attempt, String detail) {
+        history.add(new Event(time.instant(), kind, attempt, detail));
     }
 
-    private void plan() {
-        Planner.Plan plan = Planner.advance(workflow, status, steps);
-        if (status != plan.status()) {
-            status = plan.status();
-            record(Kind.RUN_STATUS, null, status.name());
-        }
-        for (var change : plan.changes().entrySet()) {
-            String name = change.getKey();
-            StepStatus next = change.getValue();
-            StepView old = steps.get(name);
-            if (next == StepStatus.READY || next == StepStatus.COMPENSATION_READY) {
-                Duration delay =
-                        next == StepStatus.READY ? workflow.step(name).delay() : Duration.ZERO;
-                enqueue(old, next, null, delay);
-            } else {
-                if (next == StepStatus.CANCELLED) {
-                    revoke(name);
-                }
-                steps.put(
-                        name,
-                        new StepView(
-                                name,
-                                next,
-                                old.attempt(),
-                                old.output(),
-                                old.route(),
-                                old.checkpoint(),
-                                old.error(),
-                                null));
-            }
-        }
-    }
-
-    private void enqueue(StepView old, StepStatus next, String error, Duration delay) {
-        boolean retry = error != null;
-        steps.put(
-                old.name(),
-                new StepView(
-                        old.name(),
-                        next,
-                        retry ? old.attempt() : 0,
-                        old.output(),
-                        old.route(),
-                        retry ? old.checkpoint() : null,
-                        error,
-                        time.instant().plus(delay)));
-        schedule(old.name(), delay);
-    }
-
-    private void schedule(String name, Duration delay) {
-        timers.put(
-                name,
+    Instant schedule(Step step, Duration delay) {
+        var ticket =
                 time.schedule(
                         delay,
                         WORK,
                         () -> {
-                            timers.remove(name);
-                            ready.addLast(name);
+                            timers.remove(step);
+                            ready.addLast(step);
                             wake();
-                        }));
+                        });
+        timers.put(step, ticket);
+        return ticket.time();
     }
 
     private void wake() {
@@ -349,100 +289,80 @@ public final class Simulation {
         }
     }
 
-    private void claim(Worker worker, String name) {
-        StepView old = steps.get(name);
-        Step step = workflow.step(name);
-        boolean hedge = old.status() == StepStatus.RUNNING;
-        boolean undo = old.status() == StepStatus.COMPENSATION_READY;
-        int round = hedge ? old.attempt() : old.attempt() + 1;
-        Attempt attempt = new Attempt(name, round, ++fence, worker.id, hedge, undo);
-        if (!hedge) {
-            StepStatus running = undo ? StepStatus.COMPENSATING : StepStatus.RUNNING;
-            steps.put(
-                    name,
-                    new StepView(
-                            name,
-                            running,
-                            round,
-                            old.output(),
-                            old.route(),
-                            old.checkpoint(),
-                            null,
-                            null));
-            if (!undo && step.speculateAfter() != null) {
-                schedule(name, step.speculateAfter());
-            }
+    private void claim(Worker worker, Step step) {
+        Attempt attempt = run.claim(step, ++fence, worker.id);
+        Execution job = new Execution(worker, step, attempt);
+        if (!attempt.speculative() && job.hedged) {
+            schedule(step, step.speculateAfter());
         }
-        Execution job = new Execution(worker, attempt);
         active.add(job);
         worker.current = job;
-        record(Kind.STARTED, job, null);
+        record(Kind.STARTED, attempt, null);
         Duration delay = nonnegative(latency.apply(attempt));
         if (failures.test(attempt)) {
             job.error = "Injected failure";
         } else {
-            job.invoke(step, old);
+            job.invoke();
         }
         job.completion = time.schedule(delay, WORK, job::finish);
     }
 
-    private void revoke(String name) {
-        time.cancel(timers.remove(name));
-        ready.remove(name);
-        for (Iterator<Execution> it = active.iterator(); it.hasNext(); ) {
+    private boolean unschedule(Step step) {
+        var timer = timers.remove(step);
+        if (timer == null) {
+            return ready.remove(step);
+        }
+        time.cancel(timer);
+        return true;
+    }
+
+    void revoke(Step step) {
+        unschedule(step);
+        revokeActive(step);
+    }
+
+    private void revokeActive(Step step) {
+        for (var it = active.iterator(); it.hasNext(); ) {
             Execution job = it.next();
-            if (job.attempt.step().equals(name)) {
+            if (job.step == step) {
                 it.remove();
                 time.cancel(job.expiry);
-                record(Kind.REVOKED, job, null);
+                record(Kind.REVOKED, job.attempt, null);
             }
         }
     }
 
     private final class Execution {
         private final Worker worker;
+        private final Step step;
         private final Attempt attempt;
+        private final boolean hedged;
         private Instant renewed = time.instant();
         private Timeline.Ticket expiry;
         private Timeline.Ticket completion;
         private StepResult result;
         private String error;
+        private boolean invoking;
 
-        Execution(Worker worker, Attempt attempt) {
+        Execution(Worker worker, Step step, Attempt attempt) {
             this.worker = worker;
+            this.step = step;
             this.attempt = attempt;
+            hedged = !attempt.compensating() && step.speculateAfter() != null;
         }
 
-        void invoke(Step step, StepView old) {
-            Map<String, String> outputs = new LinkedHashMap<>();
-            for (String dependency : step.dependencies()) {
-                String value = steps.get(dependency).output();
-                if (value != null) {
-                    outputs.put(dependency, value);
-                }
-            }
-            if (attempt.compensating()) {
-                outputs.put(step.name(), old.output());
-            }
-            Action action = attempt.compensating() ? step.compensation() : step.action();
-            StepContext context =
-                    new StepContext(
-                            runId,
-                            "simulation",
-                            input,
-                            step.name(),
-                            attempt.round(),
-                            attempt.fence(),
-                            attempt.compensating(),
-                            outputs,
-                            old.checkpoint(),
-                            this::checkpoint);
+        void invoke() {
+            var action = attempt.compensating() ? step.compensation() : step.action();
+            var context = run.context(step, attempt, this::checkpoint);
+            invoking = true;
             try {
                 result = Objects.requireNonNull(action.run(context), "Action returned null");
             } catch (UnsupportedEffect e) {
                 throw e;
             } catch (Exception e) {
                 error = e.toString();
+            } finally {
+                invoking = false;
             }
             if (result != null && result.effect() != SqlEffect.NONE) {
                 throw new UnsupportedEffect();
@@ -450,44 +370,26 @@ public final class Simulation {
         }
 
         void checkpoint(String progress, SqlEffect effect) {
-            if (worker.current != this
-                    || !active.contains(this)
-                    || result != null
-                    || error != null) {
+            if (!invoking) {
                 throw new IllegalStateException("Checkpoint outside action invocation");
             }
-            String name = attempt.step();
-            if (workflow.step(name).speculateAfter() != null) {
+            Text.validate(progress, "progress");
+            if (hedged) {
                 throw new IllegalStateException("Speculation and checkpoints cannot be combined");
             }
             if (effect != SqlEffect.NONE) {
                 throw new UnsupportedEffect();
             }
-            if (!checkpoints.computeIfAbsent(name, key -> new HashSet<>()).add(progress)) {
-                return;
-            }
-            StepView old = steps.get(name);
-            steps.put(
-                    name,
-                    new StepView(
-                            name,
-                            old.status(),
-                            old.attempt(),
-                            old.output(),
-                            old.route(),
-                            progress,
-                            null,
-                            null));
-            record(Kind.CHECKPOINTED, this, progress);
+            run.checkpoint(attempt, progress);
         }
 
         void finish() {
-            record(Kind.FINISHED, this, error);
+            record(Kind.FINISHED, attempt, error);
             completion = null;
             if (worker.connected()) {
                 deliver();
             } else {
-                record(Kind.DEFERRED, this, null);
+                record(Kind.DEFERRED, attempt, null);
             }
         }
 
@@ -495,28 +397,23 @@ public final class Simulation {
             worker.current = null;
             accept();
             if (duplicateDelay != null) {
-                time.schedule(
-                        duplicateDelay,
-                        WORK,
-                        () -> {
-                            if (outages == 0) {
-                                duplicate();
-                            } else {
-                                delayedDuplicates.add(this);
-                            }
-                        });
+                time.schedule(duplicateDelay, WORK, this::duplicate);
             }
             wake();
         }
 
         void duplicate() {
-            record(Kind.DUPLICATE, this, null);
-            accept();
+            if (outages == 0) {
+                record(Kind.DUPLICATE, attempt, null);
+                accept();
+            } else {
+                delayedDuplicates.add(this);
+            }
         }
 
         void accept() {
             if (!active.remove(this)) {
-                record(Kind.STALE, this, null);
+                record(Kind.STALE, attempt, null);
                 return;
             }
             time.cancel(expiry);
@@ -524,58 +421,23 @@ public final class Simulation {
                 fail(Kind.FAILED, error);
                 return;
             }
-            String name = attempt.step();
-            StepView old = steps.get(name);
-            boolean undo = attempt.compensating();
-            StepStatus done = undo ? StepStatus.COMPENSATED : StepStatus.SUCCEEDED;
-            checkpoints.remove(name);
-            steps.put(
-                    name,
-                    new StepView(
-                            name,
-                            done,
-                            attempt.round(),
-                            undo ? old.output() : result.output(),
-                            undo ? old.route() : result.route(),
-                            old.checkpoint(),
-                            null,
-                            null));
-            record(Kind.COMMITTED, this, result.output());
-            revoke(name);
-            plan();
+            record(Kind.COMMITTED, attempt, result.output());
+            if (hedged && !unschedule(step)) {
+                revokeActive(step);
+            }
+            run.commit(attempt, result);
         }
 
         void fail(Kind kind, String reason) {
-            record(kind, this, reason);
-            String name = attempt.step();
-            if (active.stream().anyMatch(job -> job.attempt.step().equals(name))) {
-                return;
+            record(kind, attempt, reason);
+            if (hedged && !unschedule(step)) {
+                for (Execution job : active) {
+                    if (job.step == step) {
+                        return;
+                    }
+                }
             }
-            revoke(name);
-            StepView old = steps.get(name);
-            Step step = workflow.step(name);
-            if (attempt.round() < step.maxAttempts()) {
-                Duration delay = step.backoff(attempt.round());
-                StepStatus next =
-                        attempt.compensating() ? StepStatus.COMPENSATION_READY : StepStatus.READY;
-                enqueue(old, next, reason, delay);
-                record(Kind.RETRY, this, delay.toString());
-            } else {
-                StepStatus failed =
-                        attempt.compensating() ? StepStatus.COMPENSATION_FAILED : StepStatus.FAILED;
-                steps.put(
-                        name,
-                        new StepView(
-                                name,
-                                failed,
-                                old.attempt(),
-                                old.output(),
-                                old.route(),
-                                old.checkpoint(),
-                                reason,
-                                null));
-                plan();
-            }
+            run.fail(step, attempt, reason);
         }
 
         // Collapse healthy heartbeat ticks. On disconnection only the last renewal strictly before
