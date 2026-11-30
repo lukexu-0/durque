@@ -37,6 +37,29 @@ final class SimulatedRun {
         return Map.copyOf(steps);
     }
 
+    private void plan() {
+        var plan = Planner.advance(workflow, status, steps);
+        if (status != plan.status()) {
+            status = plan.status();
+            simulation.record(Kind.RUN_STATUS, null, status.name());
+        }
+        for (var change : plan.changes().entrySet()) {
+            String name = change.getKey();
+            StepStatus next = change.getValue();
+            var old = steps.get(name);
+            Step step = workflow.step(name);
+            if (next == StepStatus.READY || next == StepStatus.COMPENSATION_READY) {
+                var delay = next == StepStatus.READY ? step.delay() : Duration.ZERO;
+                update(old, next, 0, null, null, simulation.schedule(step, delay));
+            } else {
+                if (next == StepStatus.CANCELLED && old.status() != StepStatus.WAITING) {
+                    simulation.revoke(step);
+                }
+                update(old, next, old.attempt(), old.checkpoint(), old.error(), null);
+            }
+        }
+    }
+
     void checkpoint(Attempt attempt, String progress) {
         String name = attempt.step();
         if (checkpoints.computeIfAbsent(name, key -> new HashSet<>()).add(progress)) {
