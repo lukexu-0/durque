@@ -86,6 +86,32 @@ final class SimulatedRun {
         return new Attempt(step.name(), round, fence, worker, hedge, undo);
     }
 
+    StepContext context(Step step, Attempt attempt, Checkpointer save) {
+        var old = steps.get(step.name());
+        int size = step.dependencies().size() + (attempt.compensating() ? 1 : 0);
+        Map<String, String> outputs = size == 0 ? Map.of() : HashMap.newHashMap(size);
+        for (String dependency : step.dependencies()) {
+            String value = steps.get(dependency).output();
+            if (value != null) {
+                outputs.put(dependency, value);
+            }
+        }
+        if (attempt.compensating()) {
+            outputs.put(step.name(), old.output());
+        }
+        return new StepContext(
+                id,
+                "simulation",
+                input,
+                step.name(),
+                attempt.round(),
+                attempt.fence(),
+                attempt.compensating(),
+                outputs,
+                old.checkpoint(),
+                save);
+    }
+
     void checkpoint(Attempt attempt, String progress) {
         String name = attempt.step();
         if (checkpoints.computeIfAbsent(name, key -> new HashSet<>()).add(progress)) {
