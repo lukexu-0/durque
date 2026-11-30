@@ -29,6 +29,20 @@ final class SimulatedRun {
     private final Map<String, Set<String>> checkpoints = new HashMap<>();
     private RunStatus status = RunStatus.RUNNING;
 
+    SimulatedRun(Simulation simulation, UUID id, Workflow workflow, String input) {
+        this.simulation = simulation;
+        this.id = id;
+        this.workflow = workflow;
+        this.input = input;
+        steps = HashMap.newHashMap(workflow.steps().size());
+        for (String name : workflow.steps().keySet()) {
+            steps.put(
+                    name, new StepView(name, StepStatus.WAITING, 0, null, null, null, null, null));
+        }
+        simulation.record(Kind.RUN_STATUS, null, status.name());
+        plan();
+    }
+
     RunStatus status() {
         return status;
     }
