@@ -121,6 +121,28 @@ final class SimulatedRun {
         }
     }
 
+    void commit(Attempt attempt, StepResult result) {
+        String name = attempt.step();
+        var old = steps.get(name);
+        checkpoints.remove(name);
+        if (attempt.compensating()) {
+            update(old, StepStatus.COMPENSATED, old.attempt(), old.checkpoint(), null, null);
+        } else {
+            steps.put(
+                    name,
+                    new StepView(
+                            name,
+                            StepStatus.SUCCEEDED,
+                            attempt.round(),
+                            result.output(),
+                            result.route(),
+                            old.checkpoint(),
+                            null,
+                            null));
+        }
+        plan();
+    }
+
     private void update(
             StepView old, StepStatus next, int round, String progress, String error, Instant due) {
         String name = old.name();
