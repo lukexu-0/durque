@@ -37,6 +37,15 @@ final class SimulatedRun {
         return Map.copyOf(steps);
     }
 
+    void checkpoint(Attempt attempt, String progress) {
+        String name = attempt.step();
+        if (checkpoints.computeIfAbsent(name, key -> new HashSet<>()).add(progress)) {
+            var old = steps.get(name);
+            update(old, old.status(), old.attempt(), progress, null, null);
+            simulation.record(Kind.CHECKPOINTED, attempt, progress);
+        }
+    }
+
     private void update(
             StepView old, StepStatus next, int round, String progress, String error, Instant due) {
         String name = old.name();
