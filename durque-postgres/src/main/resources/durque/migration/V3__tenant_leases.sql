@@ -11,3 +11,5 @@ begin
     return new;
 end
 $$;
+create trigger supply_lease_tenant before insert on durque.attempts
+    for each row when (new.tenant is null) execute function durque.supply_lease_tenant();
