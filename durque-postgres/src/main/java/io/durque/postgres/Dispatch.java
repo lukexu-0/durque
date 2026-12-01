@@ -2,6 +2,7 @@ package io.durque.postgres;
 
 import io.durque.BucketPolicy;
 import io.durque.TenantPolicy;
+import java.math.BigDecimal;
 import java.sql.Connection;
 import java.sql.SQLException;
 import java.time.Duration;
@@ -34,43 +35,45 @@ final class Dispatch {
                 INSERT INTO durque.buckets AS b (name, capacity, tokens_per_second, tokens, updated_at)
                 VALUES (?, ?, ?, ?, clock_timestamp())
                 ON CONFLICT (name) DO UPDATE SET
-                    tokens = least(excluded.capacity, b.capacity, b.tokens::numeric +
+                    tokens = least(excluded.capacity, b.capacity, b.tokens +
                         greatest(0, extract(epoch FROM excluded.updated_at - b.updated_at))
-                        * b.tokens_per_second::numeric),
+                        * b.tokens_per_second),
                     updated_at = greatest(b.updated_at, excluded.updated_at),
                     capacity = excluded.capacity, tokens_per_second = excluded.tokens_per_second
                 """,
                 name,
                 policy.capacity(),
-                policy.tokensPerSecond(),
+                BigDecimal.valueOf(policy.tokensPerSecond()),
                 policy.capacity());
     }
 
-    private record Reservation(double remaining, Instant measuredAt) {}
+    record Delivery(Lease lease, Instant requested, String traceParent) {}
 
-    private static Optional<Reservation> reserve(Connection c, String name) throws SQLException {
+    private static boolean reserve(Connection c, String name) throws SQLException {
         // Lock before measuring elapsed time. The earlier queue predicate is only a hint:
         // a competing dispatcher may have used the last token in the meantime.
-        return Db.one(
-                c,
-                """
-                WITH locked AS MATERIALIZED (
-                    SELECT * FROM durque.buckets WHERE name = ? FOR UPDATE SKIP LOCKED
-                ), balance AS MATERIALIZED (
-                    SELECT m.tick AS measured_at,
-                """
-                        + DispatchQueue.REFILLED
-                        + """
-                                   AS available
-                            FROM locked b CROSS JOIN LATERAL (SELECT greatest(b.updated_at, clock_timestamp()) AS tick) m
-                        )
-                        SELECT available - 1 AS remaining, measured_at FROM balance WHERE available >= 1
-                        """,
-                rs -> new Reservation(rs.getDouble("remaining"), Db.instant(rs, "measured_at")),
-                name);
+        return Db.update(
+                        c,
+                        """
+                        WITH locked AS MATERIALIZED (
+                            SELECT * FROM durque.buckets WHERE name = ? FOR UPDATE SKIP LOCKED
+                        ), balance AS MATERIALIZED (
+                            SELECT b.name, m.tick AS measured_at,
+                        """
+                                + DispatchQueue.REFILLED
+                                + """
+                                           AS available
+                                    FROM locked b CROSS JOIN LATERAL (SELECT greatest(b.updated_at, clock_timestamp()) AS tick) m
+                                )
+                                UPDATE durque.buckets b SET tokens = available - 1, updated_at = measured_at
+                                FROM balance WHERE balance.name = b.name AND available >= 1
+                                """,
+                        name)
+                == 1;
     }
 
-    static boolean heartbeat(Connection c, Lease lease, Duration duration) throws SQLException {
+    static boolean heartbeat(Connection c, Lease lease, String fingerprint, Duration duration)
+            throws SQLException {
         // A renewal cannot become visible after a dispatcher has already reused the old slot.
         // Multiple heartbeats share the tenant lock; admission needs FOR NO KEY UPDATE.
         return Db.update(
@@ -78,7 +81,7 @@ final class Dispatch {
                         """
                         WITH tenant AS MATERIALIZED (
                             SELECT t.name FROM durque.tenants t JOIN durque.runs r ON r.tenant = t.name
-                            WHERE r.id = ? FOR SHARE OF t
+                            WHERE r.id = ? AND r.version = ? AND r.fingerprint = ? FOR SHARE OF t
                         ), owned AS MATERIALIZED (
                             SELECT a.fence, a.expires_at FROM durque.attempts a CROSS JOIN tenant
                             WHERE a.fence = ? AND a.worker = ? AND a.run_id = ? AND a.step = ? AND a.attempt = ?
@@ -92,6 +95,8 @@ final class Dispatch {
                         FROM pulse p WHERE a.fence = p.fence AND p.expires_at > p.tick
                         """,
                         lease.runId(),
+                        lease.version(),
+                        fingerprint,
                         lease.fence(),
                         lease.worker(),
                         lease.runId(),
@@ -103,15 +108,15 @@ final class Dispatch {
                 == 1;
     }
 
-    static Optional<Lease> claim(Connection c, Catalog catalog, String worker, Duration lease)
+    static Optional<Delivery> claim(Connection c, Catalog catalog, String worker, Duration lease)
             throws SQLException {
-        var queue = new DispatchQueue(catalog);
+        var queue = new DispatchQueue();
         while (true) {
-            var round = queue.next(c);
+            var round = queue.next(c, catalog);
             if (round.isEmpty()) {
                 return Optional.empty();
             }
-            var job = round.get().job();
+            var job = round.get();
             Instant primaryExpiry = null;
             if (job.hedge()) {
                 var primary =
@@ -132,32 +137,16 @@ final class Dispatch {
                 }
                 primaryExpiry = primary.get();
             }
-            Reservation reservation = null;
-            if (job.bucket() != null) {
-                var available = reserve(c, job.bucket());
-                if (available.isEmpty()) {
-                    queue.skipBucket(job.bucket());
-                    continue;
-                }
-                reservation = available.get();
+            if (job.bucket() != null && !reserve(c, job.bucket())) {
+                queue.skipBucket(job.bucket());
+                continue;
             }
-            // Finish the potentially multi-tenant rotation before starting the lease clock.
-            // A hedge must still have a live primary at start, or the credit reservation unwinds.
-            var beforeHedge = job.hedge() ? c.setSavepoint() : null;
-            round.get().settle(c);
-            if (reservation != null) {
-                Db.update(
-                        c,
-                        "UPDATE durque.buckets SET tokens = ?, updated_at = ? WHERE name = ?",
-                        reservation.remaining(),
-                        reservation.measuredAt(),
-                        job.bucket());
-            }
-            var started = start(c, job, worker, lease, primaryExpiry);
+            long balance = queue.settlePeers(c);
+            var started = start(c, job, worker, lease, primaryExpiry, balance);
             if (started.isEmpty()) {
-                c.rollback(beforeHedge);
-                c.releaseSavepoint(beforeHedge);
-                queue.skipHedge(job);
+                // The quota changed before the turn lock, or an eligible primary expired.
+                // The transaction owns only this claim; unwind every speculative debit.
+                c.rollback();
                 continue;
             }
             Runs.record(c, job.runId(), job.hedge() ? "SPECULATED" : "CLAIMED", job.name(), worker);
@@ -165,48 +154,65 @@ final class Dispatch {
         }
     }
 
-    private static Optional<Lease> start(
+    private static Optional<Delivery> start(
             Connection c,
             DispatchQueue.Job job,
             String worker,
             Duration lease,
-            Instant primaryExpiry)
+            Instant primaryExpiry,
+            long balance)
             throws SQLException {
+        // Anchor the watchdog here, not before pool checkout, recovery or waiting for credit.
+        var requested = WorkerTimers.now();
         return Db.one(
                 c,
                 """
                 WITH moment AS MATERIALIZED (SELECT clock_timestamp() AS tick),
-                started AS (
-                    INSERT INTO durque.attempts
-                        (run_id, step, attempt, worker, speculative, compensating, status, started_at, expires_at)
-                    SELECT s.run_id, s.name, s.attempt + CASE WHEN s.status = 'RUNNING' THEN 0 ELSE 1 END,
-                           ?, s.status = 'RUNNING', s.status = 'COMPENSATION_READY', 'ACTIVE', m.tick,
-                           m.tick + ? * interval '1 millisecond'
-                    FROM durque.steps s CROSS JOIN moment m
-                    WHERE s.run_id = ? AND s.name = ? AND (s.status <> 'RUNNING' OR m.tick < ?::timestamptz)
-                    RETURNING *
-                )
-                UPDATE durque.steps s SET
-                    status = CASE WHEN a.compensating THEN 'COMPENSATING' ELSE 'RUNNING' END,
-                    attempt = a.attempt, due_at = NULL,
-                    hedge_at = CASE WHEN NOT a.speculative AND NOT a.compensating
-                                    THEN a.started_at + s.speculate_ms * interval '1 millisecond' END
-                FROM started a WHERE s.run_id = a.run_id AND s.name = a.step
-                RETURNING a.attempt, a.fence, a.speculative, a.compensating, a.expires_at
-                """,
+                entitled AS (
+                    UPDATE durque.tenants t SET deficit = ?,
+                        turn = CASE WHEN ? THEN nextval('durque.turns') ELSE turn END
+                    WHERE t.name = ?
+                """
+                        + DispatchQueue.CAPACITY
+                        + """
+                            RETURNING t.name
+                        ),
+                        started AS (
+                            INSERT INTO durque.attempts
+                                (run_id, step, attempt, worker, speculative, compensating, status, started_at, expires_at, tenant)
+                            SELECT s.run_id, s.name, s.attempt + CASE WHEN s.status = 'RUNNING' THEN 0 ELSE 1 END,
+                                   ?, s.status = 'RUNNING', s.status = 'COMPENSATION_READY', 'ACTIVE', m.tick,
+                                   m.tick + ? * interval '1 millisecond', entitled.name
+                            FROM durque.steps s CROSS JOIN moment m CROSS JOIN entitled
+                            WHERE s.run_id = ? AND s.name = ? AND (s.status <> 'RUNNING' OR m.tick < ?::timestamptz)
+                            RETURNING *
+                        )
+                        UPDATE durque.steps s SET
+                            status = CASE WHEN a.compensating THEN 'COMPENSATING' ELSE 'RUNNING' END,
+                            attempt = a.attempt, due_at = NULL,
+                            hedge_at = CASE WHEN NOT a.speculative AND NOT a.compensating
+                                            THEN a.started_at + s.speculate_ms * interval '1 millisecond' END
+                        FROM started a WHERE s.run_id = a.run_id AND s.name = a.step
+                        RETURNING a.attempt, a.fence, a.speculative, a.compensating, a.expires_at
+                        """,
                 rs ->
-                        new Lease(
-                                job.runId(),
-                                job.workflow(),
-                                job.version(),
-                                job.name(),
-                                rs.getInt("attempt"),
-                                rs.getLong("fence"),
-                                worker,
-                                rs.getBoolean("speculative"),
-                                rs.getBoolean("compensating"),
-                                Db.instant(rs, "expires_at"),
+                        new Delivery(
+                                new Lease(
+                                        job.runId(),
+                                        job.workflow(),
+                                        job.version(),
+                                        job.name(),
+                                        rs.getInt("attempt"),
+                                        rs.getLong("fence"),
+                                        worker,
+                                        rs.getBoolean("speculative"),
+                                        rs.getBoolean("compensating"),
+                                        Db.instant(rs, "expires_at")),
+                                requested,
                                 job.traceParent()),
+                balance,
+                balance == 0,
+                job.tenant(),
                 worker,
                 lease.toMillis(),
                 job.runId(),
