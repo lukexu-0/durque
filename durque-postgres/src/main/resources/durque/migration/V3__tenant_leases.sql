@@ -3,3 +3,11 @@
 alter table durque.attempts add column tenant text;
 update durque.attempts a set tenant = r.tenant from durque.runs r
 where a.run_id = r.id and a.status = 'ACTIVE';
+
+-- During an in-place upgrade a previous worker may still insert the old row shape.
+create function durque.supply_lease_tenant() returns trigger language plpgsql as $$
+begin
+    select tenant into strict new.tenant from durque.runs where id = new.run_id;
+    return new;
+end
+$$;
