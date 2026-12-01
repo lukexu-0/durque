@@ -1,8 +1,6 @@
 package io.durque.postgres;
 
 import io.durque.Workflow;
-import java.sql.Connection;
-import java.sql.SQLException;
 import java.util.Collection;
 import java.util.HashMap;
 import java.util.Map;
@@ -35,53 +33,15 @@ final class Catalog {
         return fingerprints;
     }
 
+    Workflow find(String name, int version) {
+        return version == 0 ? latest.get(name) : versions.get(new Key(name, version));
+    }
+
     Workflow require(String name, int version) {
-        var workflow = version == 0 ? latest.get(name) : versions.get(new Key(name, version));
+        var workflow = find(name, version);
         if (workflow == null) {
             throw new NoSuchElementException("No registered workflow: " + name + " v" + version);
         }
         return workflow;
-    }
-
-    /** Returns true only when this transaction provisionally introduced the version. */
-    static boolean pin(Connection c, Workflow workflow) throws SQLException {
-        int inserted =
-                Db.update(
-                        c,
-                        """
-                        INSERT INTO durque.definitions (workflow, version, fingerprint) VALUES (?, ?, ?)
-                        ON CONFLICT DO NOTHING
-                        """,
-                        workflow.name(),
-                        workflow.version(),
-                        workflow.fingerprint());
-        if (inserted == 0
-                && Db.one(
-                                c,
-                                """
-                                SELECT 1 FROM durque.definitions WHERE workflow = ? AND version = ? AND fingerprint = ?
-                                """,
-                                row -> true,
-                                workflow.name(),
-                                workflow.version(),
-                                workflow.fingerprint())
-                        .isEmpty()) {
-            throw new IllegalArgumentException(
-                    "Workflow "
-                            + workflow.name()
-                            + " v"
-                            + workflow.version()
-                            + " has changed. Publish changes under a new version.");
-        }
-        return inserted == 1;
-    }
-
-    static void discardUnpublished(Connection c, Workflow workflow) throws SQLException {
-        // Only called for a definition inserted by this submission, before it was ever visible.
-        Db.update(
-                c,
-                "DELETE FROM durque.definitions WHERE workflow = ? AND version = ?",
-                workflow.name(),
-                workflow.version());
     }
 }
