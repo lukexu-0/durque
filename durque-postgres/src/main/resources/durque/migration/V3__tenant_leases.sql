@@ -15,3 +15,8 @@ create trigger supply_lease_tenant before insert on durque.attempts
     for each row when (new.tenant is null) execute function durque.supply_lease_tenant();
 
 create index tenant_leases on durque.attempts (tenant, expires_at) where status = 'ACTIVE';
+
+-- Preserve fractional progress over arbitrary sequences of debits and policy updates.
+alter table durque.buckets
+    alter column tokens type numeric using tokens::numeric,
+    alter column tokens_per_second type numeric using tokens_per_second::numeric;
