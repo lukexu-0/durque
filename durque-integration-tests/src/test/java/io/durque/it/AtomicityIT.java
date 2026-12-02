@@ -1,390 +1,335 @@
 package io.durque.it;
 
+import static io.durque.it.HistoryIT.LEASE;
+import static io.durque.it.HistoryIT.conflict;
+import static io.durque.it.HistoryIT.paid;
+import static io.durque.it.HistoryIT.write;
 import static java.util.concurrent.TimeUnit.SECONDS;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.assertj.core.api.Assertions.catchThrowable;
 import static org.awaitility.Awaitility.await;
 
-import io.durque.DurqueException;
+import io.durque.Action;
 import io.durque.EffectException;
 import io.durque.IdempotencyConflictException;
 import io.durque.LostLeaseException;
 import io.durque.RunStatus;
+import io.durque.SqlEffect;
 import io.durque.Step;
+import io.durque.StepContext;
 import io.durque.StepResult;
 import io.durque.StepStatus;
 import io.durque.Submission;
 import io.durque.Workflow;
+import io.durque.it.HistoryIT.Fixture;
 import io.durque.postgres.Durque;
-import io.durque.postgres.Lease;
-import java.sql.Connection;
 import java.sql.SQLException;
 import java.time.Duration;
-import java.util.ArrayList;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.Callable;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CyclicBarrier;
 import java.util.concurrent.Executors;
+import java.util.stream.Stream;
 import org.junit.jupiter.api.BeforeAll;
-import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.MethodSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 class AtomicityIT extends PostgresIT {
-    private static final Duration LEASE = Duration.ofSeconds(30);
+    private static final Submission ORDER =
+            new Submission("sales", "invoice", 0, "order", "USD 10");
+    private Fixture db;
+    private Durque engine;
+    private Durque peer;
 
     @BeforeAll
-    void createLedger() throws SQLException {
-        // Deliberately no uniqueness constraint: the ledger must expose duplicate effects.
-        try (var connection = dataSource.getConnection();
-                var sql = connection.createStatement()) {
-            sql.execute(
-                    "create table public.credits (account uuid not null, amount bigint not null check (amount > 0))");
+    void open() {
+        var post =
+                Step.named(
+                        "post",
+                        ctx -> paid(ctx, "fence-" + ctx.fence(), Long.toString(ctx.fence())));
+        var hedge = post.speculateAfter(Duration.ofMillis(1)).retry(1, Duration.ZERO);
+        var flows =
+                List.of(
+                        invoice("invoice", 1),
+                        retry("read", ctx -> StepResult.complete(ctx.checkpoint())),
+                        retry("pay", AtomicityIT::pay),
+                        retry("renew", ctx -> paid(ctx, "current", "30")),
+                        Workflow.builder("hedge", 1).step(hedge).build());
+        db = new Fixture(dataSource, flows);
+        engine = db.engine;
+        peer = new Durque(dataSource, flows);
+    }
+
+    @BeforeEach
+    void reset() {
+        db.reset();
+    }
+
+    private static Workflow invoice(String name, int version) {
+        var post = Step.named("post", ctx -> StepResult.complete(ctx.input()));
+        return Workflow.builder(name, version).step(post).build();
+    }
+
+    private static Workflow retry(String name, Action action) {
+        var post = Step.named("post", action).retry(2, Duration.ZERO);
+        return Workflow.builder(name, 1).step(post).build();
+    }
+
+    private UUID submit(String workflow) {
+        return engine.submit(new Submission("sales", workflow, 1, "batch", ""));
+    }
+
+    static Stream<List<String>> redeliveries() {
+        var tokens = List.of("10", "20", "30");
+        return tokens.stream().flatMap(a -> tokens.stream().map(b -> List.of(a, b)));
+    }
+
+    @ParameterizedTest
+    @MethodSource("redeliveries")
+    void onlyFirstDeliveriesAdvanceProgressOrWrite(List<String> retry) throws Exception {
+        var id = submit("read");
+        var first = db.claim();
+        var seen = new LinkedHashSet<>(List.of("10", "20"));
+        for (var token : seen) {
+            engine.checkpoint(first, token, write(id, token));
         }
-    }
-
-    @Test
-    void redeliveredCheckpointsCannotDoubleWriteOrRewindProgressOnRetry() throws Exception {
-        var workflow =
-                Workflow.builder("pageReader", 1)
-                        .step(
-                                Step.named("read", ctx -> StepResult.complete(ctx.checkpoint()))
-                                        .retry(2, Duration.ZERO))
-                        .build();
-        var engine = new Durque(dataSource, List.of(workflow));
-        var id = engine.submit(new Submission("billing", "pageReader", 1, "batch", ""));
-        var lease = engine.claim("one", LEASE).orElseThrow();
-        engine.checkpoint(lease, "first", c -> credit(c, id, 10));
-        engine.checkpoint(lease, "second", c -> credit(c, id, 20));
-        engine.fail(lease, new IllegalStateException("lost acknowledgement"));
-        var retry = engine.claim("two", LEASE).orElseThrow();
-        engine.checkpoint(retry, "first", c -> credit(c, id, 10));
-        engine.checkpoint(retry, "second", c -> credit(c, id, 20));
-        assertThat(engine.complete(retry, engine.invoke(retry))).isTrue();
-        assertThat(engine.find(id).orElseThrow().steps().get("read").output()).isEqualTo("second");
-        assertThat(credits(id)).containsExactly(10L, 20L);
-    }
-
-    @Test
-    void concurrentSubmissionsShareOneRunAndLatestRetriesKeepTheirOriginalVersion()
-            throws Exception {
-        var v1 = recordWorkflow("invoice", 1);
-        var first = new Durque(dataSource, List.of(v1));
-        var second = new Durque(dataSource, List.of(v1));
-        var request = new Submission("sales", "invoice", 0, "order-1", "USD 10");
-
-        var ids = race(() -> first.submit(request), () -> second.submit(request));
-        var id = ids.getFirst();
-        assertThat(ids.getLast()).isEqualTo(id);
-        var work = first.claim("billing", LEASE).orElseThrow();
-        assertThat(work.runId()).isEqualTo(id);
-        assertThat(work.version()).isEqualTo(1);
-        assertThat(first.complete(work, first.invoke(work))).isTrue();
-        assertThat(second.claim("duplicate", LEASE)).isEmpty();
-
-        var upgraded =
-                new Durque(
-                        dataSource,
-                        List.of(v1, recordWorkflow("invoice", 2), recordWorkflow("refund", 1)));
-        assertThat(upgraded.submit(request)).isEqualTo(id);
-        assertThatThrownBy(() ->
-                        upgraded.submit(new Submission("sales", "invoice", 0, "order-1", "USD 11")))
-                .isInstanceOf(IdempotencyConflictException.class);
-        assertThatThrownBy(() ->
-                        upgraded.submit(new Submission("sales", "invoice", 2, "order-1", "USD 10")))
-                .isInstanceOf(IdempotencyConflictException.class);
-        assertThatThrownBy(() ->
-                        upgraded.submit(new Submission("sales", "refund", 1, "order-1", "USD 10")))
-                .isInstanceOf(IdempotencyConflictException.class);
-        assertThat(upgraded.find(id).orElseThrow().status()).isEqualTo(RunStatus.SUCCEEDED);
-
-        var other = upgraded.submit(new Submission("wholesale", "invoice", 0, "order-1", "USD 10"));
-        assertThat(other).isNotEqualTo(id);
-        assertThat(upgraded.find(other).orElseThrow().version()).isEqualTo(2);
-    }
-
-    @Test
-    void conflictingConcurrentRequestsCannotOverwriteTheSuccessfulInput() throws Exception {
-        var engine = new Durque(dataSource, List.of(recordWorkflow("shipment", 1)));
-        var east = new Submission("shipping", "shipment", 1, "parcel-7", "east");
-        var west = new Submission("shipping", "shipment", 1, "parcel-7", "west");
-        var outcomes =
-                race(
-                        () -> submitUnlessConflict(engine, east),
-                        () -> submitUnlessConflict(engine, west));
-
-        assertThat(outcomes).filteredOn(Optional::isPresent).hasSize(1);
-        var winner = outcomes.getFirst().isPresent() ? east : west;
-        var id = outcomes.getFirst().or(outcomes::getLast).orElseThrow();
-        assertThat(engine.find(id).orElseThrow().input()).isEqualTo(winner.input());
-        assertThat(engine.submit(winner)).isEqualTo(id);
-        var lease = engine.claim("carrier", LEASE).orElseThrow();
-        assertThat(lease.runId()).isEqualTo(id);
-        assertThat(engine.complete(lease, engine.invoke(lease))).isTrue();
-        assertThat(engine.claim("carrier", LEASE)).isEmpty();
-    }
-
-    @Test
-    void callerControlsVisibilityAndRollbackOfBusinessDataAndSubmissionTogether()
-            throws SQLException {
-        var engine = new Durque(dataSource, List.of(recordWorkflow("statement", 1)));
-        var request = new Submission("accounting", "statement", 1, "period-7", "July");
-        var account = UUID.randomUUID();
-        try (var connection = dataSource.getConnection()) {
-            assertThatThrownBy(() -> engine.submit(connection, request))
-                    .isInstanceOf(IllegalArgumentException.class);
-            connection.setAutoCommit(false);
-            credit(connection, account, 10);
-            var abandoned = engine.submit(connection, request);
-            assertThat(engine.find(abandoned)).isEmpty();
-            assertThat(credits(account)).isEmpty();
-            connection.rollback();
-            assertThat(engine.find(abandoned)).isEmpty();
-            assertThat(credits(account)).isEmpty();
-
-            credit(connection, account, 20);
-            var committed = engine.submit(connection, request);
-            assertThat(engine.find(committed)).isEmpty();
-            assertThat(credits(account)).isEmpty();
-            connection.commit();
-            assertThat(engine.find(committed).orElseThrow().input()).isEqualTo("July");
-            assertThat(credits(account)).containsExactly(20L);
-            assertThat(engine.submit(request)).isEqualTo(committed);
+        assertThat(engine.fail(first, new IllegalStateException("lost acknowledgement"))).isTrue();
+        var next = peer.claim("replacement", LEASE).orElseThrow();
+        for (var token : retry) {
+            var before = db.view(id);
+            peer.checkpoint(next, token, write(id, token));
+            var after = db.view(id);
+            if (!seen.add(token)) {
+                assertThat(after).isEqualTo(before);
+            }
+            assertThat(after.steps().get("post").checkpoint()).isEqualTo(seen.getLast());
         }
+        db.finish(next);
+        db.succeeded(id, "post", seen.getLast(), List.copyOf(seen));
     }
 
-    @Test
-    void retrySeesOnlyTheCheckpointWhoseBusinessWritesCommitted() throws Exception {
-        var workflow =
-                Workflow.builder("importPages", 1)
-                        .step(
-                                Step.named(
-                                                "import",
-                                                context -> {
-                                                    if (context.attempt() == 1) {
-                                                        context.save(
-                                                                "page-1",
-                                                                sql ->
-                                                                        credit(
-                                                                                sql,
-                                                                                context.runId(),
-                                                                                10));
-                                                        context.save(
-                                                                "page-2",
-                                                                sql -> {
-                                                                    credit(
-                                                                            sql,
-                                                                            context.runId(),
-                                                                            20);
-                                                                    credit(
-                                                                            sql,
-                                                                            context.runId(),
-                                                                            -1);
-                                                                });
-                                                    }
-                                                    return StepResult.complete(
-                                                                    "resumed after "
-                                                                            + context.checkpoint())
-                                                            .withEffect(sql ->
-                                                                    credit(
-                                                                            sql,
-                                                                            context.runId(),
-                                                                            20));
-                                                })
-                                        .retry(2, Duration.ZERO))
-                        .build();
-        var engine = new Durque(dataSource, List.of(workflow));
-        var id =
-                engine.submit(
-                        new Submission("imports", "importPages", 1, "file-1", "accounts.csv"));
-        var first = engine.claim("reader", LEASE).orElseThrow();
-        var failure = catchThrowable(() -> engine.invoke(first));
-        assertThat(failure)
-                .isInstanceOf(DurqueException.class)
-                .hasRootCauseInstanceOf(SQLException.class);
-        assertThat(credits(id)).containsExactly(10L);
-        assertThat(engine.find(id).orElseThrow().steps().get("import").checkpoint())
-                .isEqualTo("page-1");
-        assertThat(engine.fail(first, failure)).isTrue();
-
-        var retry = engine.claim("replacement", LEASE).orElseThrow();
-        assertThat(retry.attempt()).isEqualTo(2);
-        assertThat(engine.complete(retry, engine.invoke(retry))).isTrue();
-        var finished = engine.find(id).orElseThrow();
-        assertThat(finished.status()).isEqualTo(RunStatus.SUCCEEDED);
-        assertThat(finished.steps().get("import").output()).isEqualTo("resumed after page-1");
-        assertThat(credits(id)).containsExactly(10L, 20L);
+    private static StepResult pay(StepContext ctx) throws SQLException {
+        boolean save = !ctx.input().equals("complete");
+        String amount = save ? "20" : "50";
+        if (ctx.attempt() == 1) {
+            var rejected = write(ctx.runId(), amount, "invalid");
+            if (!save) {
+                return StepResult.complete("paid").withEffect(rejected);
+            }
+            ctx.save("page-1", write(ctx.runId(), "10"));
+            ctx.save("page-2", rejected);
+        }
+        String output = save ? "resumed after " + ctx.checkpoint() : "paid";
+        if (ctx.input().equals("resend")) {
+            ctx.save("page-2", write(ctx.runId(), amount));
+            return StepResult.complete(output);
+        }
+        return paid(ctx, output, amount);
     }
 
-    @Test
-    void rejectedSqlRollsBackTheEntireCompletionAndLeavesTheLeaseForFailureHandling()
-            throws Exception {
-        var workflow =
-                Workflow.builder("deposit", 1)
-                        .step(
-                                Step.named(
-                                                "pay",
-                                                context ->
-                                                        StepResult.complete("paid")
-                                                                .withEffect(sql -> {
-                                                                    credit(
-                                                                            sql,
-                                                                            context.runId(),
-                                                                            50);
-                                                                    if (context.attempt() == 1) {
-                                                                        credit(
-                                                                                sql,
-                                                                                context.runId(),
-                                                                                -1);
-                                                                    }
-                                                                }))
-                                        .retry(2, Duration.ZERO))
-                        .build();
-        var engine = new Durque(dataSource, List.of(workflow));
-        var id = engine.submit(new Submission("payments", "deposit", 1, "cash-1", "50"));
-        var first = engine.claim("cashier", LEASE).orElseThrow();
-        var result = engine.invoke(first);
-        var before = engine.find(id).orElseThrow();
-        var failure = catchThrowable(() -> engine.complete(first, result));
+    @ParameterizedTest
+    @ValueSource(strings = {"save", "resend", "complete"})
+    void rejectedSqlRollsBackOnlyItsOwnBoundaryAndLeavesARetry(String mode) throws Exception {
+        var id = engine.submit(new Submission("sales", "pay", 1, "cash", mode));
+        var first = db.claim();
+        boolean save = !mode.equals("complete");
+        var before = db.view(id);
+        Throwable failure;
+        if (save) {
+            failure = catchThrowable(() -> engine.invoke(first));
+            var saved = db.view(id);
+            assertThat(saved.steps().get("post").checkpoint()).isEqualTo("page-1");
+            assertThat(saved.revision()).isEqualTo(before.revision() + 1);
+        } else {
+            var result = engine.invoke(first);
+            failure = catchThrowable(() -> engine.complete(first, result));
+            assertThat(db.view(id)).isEqualTo(before);
+        }
         assertThat(failure)
                 .isInstanceOf(EffectException.class)
                 .hasRootCauseInstanceOf(SQLException.class);
-        assertThat(engine.find(id)).contains(before);
-        assertThat(credits(id)).isEmpty();
+        assertThat(db.entries(id)).isEqualTo(save ? List.of("10") : List.of());
         assertThat(engine.fail(first, failure)).isTrue();
-
-        var retry = engine.claim("cashier", LEASE).orElseThrow();
-        assertThat(retry.attempt()).isEqualTo(2);
-        assertThat(engine.complete(retry, engine.invoke(retry))).isTrue();
-        assertThat(credits(id)).containsExactly(50L);
-        assertThat(engine.find(id).orElseThrow().status()).isEqualTo(RunStatus.SUCCEEDED);
+        var next = db.claim();
+        assertThat(next.attempt()).isEqualTo(2);
+        db.finish(next);
+        String output = save ? "resumed after page-1" : "paid";
+        db.succeeded(id, "post", output, save ? List.of("10", "20") : List.of("50"));
     }
 
-    @Test
-    void expiredFenceCannotActOnAReplacementLeaseEvenWhenWorkerNameIsReused() throws Exception {
-        var workflow =
-                Workflow.builder("renewal", 1)
-                        .step(
-                                Step.named(
-                                                "renew",
-                                                context ->
-                                                        StepResult.complete("current")
-                                                                .withEffect(sql ->
-                                                                        credit(
-                                                                                sql,
-                                                                                context.runId(),
-                                                                                30)))
-                                        .retry(2, Duration.ZERO))
-                        .build();
-        var engine = new Durque(dataSource, List.of(workflow));
-        var id = engine.submit(new Submission("renewals", "renewal", 1, "contract", "annual"));
-        var expired = engine.claim("same-worker", Duration.ofMillis(120)).orElseThrow();
-        await().pollInterval(Duration.ofMillis(10))
-                .atMost(5, SECONDS)
-                .until(() -> engine.reconcile(1) == 1);
-        var current = engine.claim("same-worker", LEASE).orElseThrow();
-        assertThat(current.fence()).isNotEqualTo(expired.fence());
-        assertThat(current.attempt()).isEqualTo(2);
-        var before = engine.find(id).orElseThrow();
-        assertThat(engine.heartbeat(expired, LEASE)).isFalse();
-        assertThatThrownBy(() -> engine.checkpoint(expired, "obsolete", sql -> credit(sql, id, 1)))
-                .isInstanceOf(LostLeaseException.class);
-        assertThat(
-                        engine.complete(
-                                expired,
-                                StepResult.complete("stale").withEffect(sql -> credit(sql, id, 2))))
-                .isFalse();
-        assertThat(engine.fail(expired, new IllegalStateException("late failure"))).isFalse();
-        assertThat(engine.find(id)).contains(before);
-        assertThat(engine.complete(current, engine.invoke(current))).isTrue();
-        assertThat(credits(id)).containsExactly(30L);
+    @ParameterizedTest
+    @ValueSource(ints = {0, 1, 2})
+    void callerPublishesBusinessDataAndSubmissionTogether(int rollbacks) throws SQLException {
+        var account = UUID.randomUUID();
+        try (var c = dataSource.getConnection()) {
+            assertThatThrownBy(() -> engine.submit(c, ORDER))
+                    .isInstanceOf(IllegalArgumentException.class);
+            c.setAutoCommit(false);
+            for (int i = 0; i <= rollbacks; i++) {
+                String amount = String.valueOf(10 * (i + 1));
+                write(account, amount).apply(c);
+                var id = engine.submit(c, ORDER);
+                assertThat(engine.find(id)).isEmpty();
+                assertThat(db.entries(account)).isEmpty();
+                if (i < rollbacks) {
+                    c.rollback();
+                    assertThat(engine.find(id)).isEmpty();
+                    assertThat(db.entries(account)).isEmpty();
+                } else {
+                    c.commit();
+                    assertThat(db.view(id).input()).isEqualTo(ORDER.input());
+                    assertThat(db.entries(account)).containsExactly(amount);
+                    assertThat(engine.submit(ORDER)).isEqualTo(id);
+                }
+            }
+        }
     }
 
-    @Test
-    void concurrentSpeculativeCommitsPublishOnlyTheWinningOutputAndEffect() throws Exception {
-        var workflow = speculativeWorkflow("transfer");
-        var first = new Durque(dataSource, List.of(workflow));
-        var second = new Durque(dataSource, List.of(workflow));
-        var id = first.submit(new Submission("transfers", "transfer", 1, "swift-1", "urgent"));
-        var primary = first.claim("primary", LEASE).orElseThrow();
-        assertThatThrownBy(() -> first.checkpoint(primary, "partial", sql -> credit(sql, id, 5)))
-                .isInstanceOf(IllegalStateException.class);
-        var hedge = claimHedge(second);
-        assertThat(hedge.fence()).isNotEqualTo(primary.fence());
-        assertThat(hedge.attempt()).isEqualTo(primary.attempt());
-        assertThat(first.claim("third", LEASE)).isEmpty();
-        var left = first.invoke(primary);
-        var right = second.invoke(hedge);
-        assertThat(credits(id)).isEmpty();
-
-        var committed =
-                race(() -> first.complete(primary, left), () -> second.complete(hedge, right));
-        assertThat(committed).containsExactlyInAnyOrder(true, false);
-        var winner = committed.getFirst() ? primary : hedge;
-        assertThat(first.complete(primary, left)).isFalse();
-        assertThat(second.complete(hedge, right)).isFalse();
-        var finished = first.find(id).orElseThrow();
-        assertThat(finished.status()).isEqualTo(RunStatus.SUCCEEDED);
-        assertThat(finished.steps().get("post").output()).isEqualTo("fence-" + winner.fence());
-        assertThat(credits(id)).containsExactly(winner.fence());
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void forkCanReferenceLockedParentBeforeEffectSubmitsTheSameKey(boolean checkpoint) {
+        var id = engine.submit(ORDER);
+        var parent = db.claim();
+        long revision = db.view(id).revision();
+        var child = new Submission("sales", "invoice", 1, "child", ORDER.input());
+        try (var pool = Executors.newVirtualThreadPerTaskExecutor()) {
+            SqlEffect effect =
+                    c -> {
+                        var fork =
+                                CompletableFuture.supplyAsync(
+                                        () -> peer.fork(id, revision, child.key()), pool);
+                        // The fork either commits or holds the unique key while waiting for its FK.
+                        // FOR UPDATE instead of NO KEY UPDATE would close a cycle at submit below.
+                        try (var sql = c.createStatement()) {
+                            sql.execute("set local lock_timeout = '5s'");
+                            String blocked =
+                                    "select from pg_locks where not granted and pg_backend_pid() = any(pg_blocking_pids(pid))";
+                            await().pollInSameThread()
+                                    .atMost(5, SECONDS)
+                                    .until(() -> {
+                                        if (fork.isDone()) {
+                                            return true;
+                                        }
+                                        try (var rows = sql.executeQuery(blocked)) {
+                                            return rows.next();
+                                        }
+                                    });
+                        }
+                        var failure = catchThrowable(() -> engine.submit(c, child));
+                        var branch = db.view(fork.orTimeout(5, SECONDS).join());
+                        assertThat(failure).isInstanceOf(IdempotencyConflictException.class);
+                        assertThat(branch.parentId()).isEqualTo(id);
+                        assertThat(branch.parentRevision()).isEqualTo(revision);
+                        write(id, "posted").apply(c);
+                    };
+            if (checkpoint) {
+                engine.checkpoint(parent, "saved", effect);
+            } else {
+                var result = StepResult.complete("done").withEffect(effect);
+                assertThat(engine.complete(parent, result)).isTrue();
+            }
+        }
+        assertThat(db.entries(id)).containsExactly("posted");
     }
 
-    @Test
-    void failedPrimaryCannotConsumeTheRetryWhileItsHedgeCanStillWin() throws Exception {
-        var engine = new Durque(dataSource, List.of(speculativeWorkflow("dividend")));
-        var id = engine.submit(new Submission("investors", "dividend", 1, "quarter-1", "payout"));
-        var primary = engine.claim("primary", LEASE).orElseThrow();
-        var hedge = claimHedge(engine);
-        assertThat(engine.fail(primary, new IllegalStateException("primary lost upstream")))
-                .isTrue();
-        assertThat(engine.find(id).orElseThrow().steps().get("post").status())
-                .isEqualTo(StepStatus.RUNNING);
-        assertThat(engine.claim("third", LEASE)).isEmpty();
-        assertThat(engine.complete(hedge, engine.invoke(hedge))).isTrue();
-        assertThat(engine.find(id).orElseThrow().status()).isEqualTo(RunStatus.SUCCEEDED);
-        assertThat(credits(id)).containsExactly(hedge.fence());
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void oneInputAndVersionWinConcurrentRequestsAndSurviveUpgrade(boolean clash) throws Exception {
+        var right = clash ? new Submission("sales", "invoice", 1, "order", "USD 11") : ORDER;
+        var outcomes = race(() -> attempt(engine, ORDER), () -> attempt(peer, right));
+        var winner = outcomes.getFirst().isPresent() ? ORDER : right;
+        var id = outcomes.getFirst().or(outcomes::getLast).orElseThrow();
+        var won = Optional.of(id);
+        assertThat(outcomes).containsExactlyInAnyOrder(won, clash ? Optional.empty() : won);
+        assertThat(db.view(id).input()).isEqualTo(winner.input());
+        assertThat(engine.submit(winner)).isEqualTo(id);
+        var lease = db.claim();
+        assertThat(lease.runId()).isEqualTo(id);
+        assertThat(lease.version()).isOne();
+        db.finish(lease);
+        assertThat(peer.claim("duplicate", LEASE)).isEmpty();
+        var flows = List.of(invoice("invoice", 1), invoice("invoice", 2), invoice("refund", 1));
+        var upgraded = new Durque(dataSource, flows);
+        assertThat(upgraded.submit(winner)).isEqualTo(id);
+        String input = winner.input();
+        conflict(
+                () -> upgraded.submit(new Submission("sales", "invoice", 0, "order", input + "!")));
+        conflict(() -> upgraded.submit(new Submission("sales", "invoice", 2, "order", input)));
+        conflict(() -> upgraded.submit(new Submission("sales", "refund", 1, "order", input)));
+        assertThat(upgraded.find(id).orElseThrow().status()).isEqualTo(RunStatus.SUCCEEDED);
+        var other = upgraded.submit(new Submission("wholesale", "invoice", 0, "order", input));
+        assertThat(other).isNotEqualTo(id);
+        assertThat(db.view(other).version()).isEqualTo(2);
     }
 
-    private static Workflow recordWorkflow(String name, int version) {
-        return Workflow.builder(name, version)
-                .step(Step.named("record", context -> StepResult.complete(context.input())))
-                .build();
-    }
-
-    private static Workflow speculativeWorkflow(String name) {
-        return Workflow.builder(name, 1)
-                .step(
-                        Step.named(
-                                        "post",
-                                        context ->
-                                                StepResult.complete("fence-" + context.fence())
-                                                        .withEffect(sql ->
-                                                                credit(
-                                                                        sql,
-                                                                        context.runId(),
-                                                                        context.fence())))
-                                .speculateAfter(Duration.ofMillis(5))
-                                .retry(1, Duration.ZERO))
-                .build();
-    }
-
-    private static Lease claimHedge(Durque engine) {
-        var lease =
-                await().pollInterval(Duration.ofMillis(10))
-                        .atMost(5, SECONDS)
-                        .until(() -> engine.claim("hedge", LEASE), Optional::isPresent)
-                        .orElseThrow();
-        assertThat(lease.speculative()).isTrue();
-        return lease;
-    }
-
-    private static Optional<UUID> submitUnlessConflict(Durque engine, Submission request) {
+    private static Optional<UUID> attempt(Durque engine, Submission request) {
         try {
             return Optional.of(engine.submit(request));
         } catch (IdempotencyConflictException conflict) {
             return Optional.empty();
         }
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"worker", "replacement"})
+    void expiredFenceCannotActEvenWithAReusedWorkerName(String worker) throws Exception {
+        var id = submit("renew");
+        var expired = engine.claim("worker", Duration.ofMillis(1)).orElseThrow();
+        await().atMost(5, SECONDS).until(() -> engine.reconcile(1) == 1);
+        var current = engine.claim(worker, LEASE).orElseThrow();
+        assertThat(current.fence()).isNotEqualTo(expired.fence());
+        assertThat(current.attempt()).isEqualTo(2);
+        var before = db.view(id);
+        assertThat(engine.heartbeat(expired, LEASE)).isFalse();
+        assertThatThrownBy(() -> engine.checkpoint(expired, "old", write(id, "1")))
+                .isInstanceOf(LostLeaseException.class);
+        var stale = StepResult.complete("stale").withEffect(write(id, "2"));
+        assertThat(engine.complete(expired, stale)).isFalse();
+        assertThat(engine.fail(expired, new IllegalStateException("late"))).isFalse();
+        assertThat(db.view(id)).isEqualTo(before);
+        db.finish(current);
+        db.succeeded(id, "post", "current", List.of("30"));
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void onlyTheWinningSiblingPublishesEvenAfterPrimaryFailure(boolean failFirst) throws Exception {
+        var id = submit("hedge");
+        var primary = db.claim();
+        assertThatThrownBy(() -> engine.checkpoint(primary, "partial", write(id, "5")))
+                .isInstanceOf(IllegalStateException.class);
+        var hedge =
+                await().atMost(5, SECONDS)
+                        .until(() -> peer.claim("hedge", LEASE), Optional::isPresent)
+                        .orElseThrow();
+        assertThat(hedge.speculative()).isTrue();
+        assertThat(hedge.fence()).isNotEqualTo(primary.fence());
+        assertThat(hedge.attempt()).isEqualTo(primary.attempt());
+        assertThat(engine.claim("third", LEASE)).isEmpty();
+        var left = engine.invoke(primary);
+        var right = peer.invoke(hedge);
+        assertThat(db.entries(id)).isEmpty();
+        if (failFirst) {
+            assertThat(engine.fail(primary, new IllegalStateException("lost upstream"))).isTrue();
+            assertThat(db.view(id).steps().get("post").status()).isEqualTo(StepStatus.RUNNING);
+            assertThat(engine.claim("third", LEASE)).isEmpty();
+        }
+        var commits = race(() -> engine.complete(primary, left), () -> peer.complete(hedge, right));
+        assertThat(commits).containsExactlyInAnyOrder(true, false);
+        long winner = commits.getFirst() ? primary.fence() : hedge.fence();
+        if (failFirst) {
+            assertThat(winner).isEqualTo(hedge.fence());
+        }
+        assertThat(engine.complete(primary, left)).isFalse();
+        assertThat(peer.complete(hedge, right)).isFalse();
+        db.succeeded(id, "post", "fence-" + winner, List.of(Long.toString(winner)));
     }
 
     private static <T> List<T> race(Callable<T> left, Callable<T> right) throws Exception {
@@ -398,33 +343,6 @@ class AtomicityIT extends PostgresIT {
             start.await(5, SECONDS);
             var second = right.call();
             return List.of(first.get(15, SECONDS), second);
-        }
-    }
-
-    private static void credit(Connection connection, UUID account, long amount)
-            throws SQLException {
-        try (var insert =
-                connection.prepareStatement(
-                        "insert into public.credits (account, amount) values (?, ?)")) {
-            insert.setObject(1, account);
-            insert.setLong(2, amount);
-            insert.executeUpdate();
-        }
-    }
-
-    private List<Long> credits(UUID account) throws SQLException {
-        try (var connection = dataSource.getConnection();
-                var query =
-                        connection.prepareStatement(
-                                "select amount from public.credits where account = ? order by amount")) {
-            query.setObject(1, account);
-            try (var rows = query.executeQuery()) {
-                var amounts = new ArrayList<Long>();
-                while (rows.next()) {
-                    amounts.add(rows.getLong(1));
-                }
-                return amounts;
-            }
         }
     }
 }
