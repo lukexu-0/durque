@@ -4,7 +4,9 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.junit.jupiter.api.DynamicTest.dynamicTest;
 
 import io.durque.RunStatus;
+import io.durque.SqlEffect;
 import io.durque.Step;
+import io.durque.StepContext;
 import io.durque.StepResult;
 import io.durque.StepStatus;
 import io.durque.Submission;
@@ -14,7 +16,6 @@ import io.durque.postgres.Lease;
 import java.sql.SQLException;
 import java.time.Duration;
 import java.util.ArrayList;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.UUID;
 import org.junit.jupiter.api.DynamicTest;
@@ -45,30 +46,11 @@ class FencingSchedulesIT extends PostgresIT {
 
     @TestFactory
     List<DynamicTest> onlyTheFirstLiveCommitCanPublish() throws SQLException {
-        var workflow =
-                Workflow.builder("fencing", 1)
-                        .step(
-                                Step.named(
-                                                "publish",
-                                                context ->
-                                                        StepResult.complete(
-                                                                        Long.toString(
-                                                                                context.fence()))
-                                                                .withEffect(connection -> {
-                                                                    try (var insert =
-                                                                            connection
-                                                                                    .prepareStatement(
-                                                                                            "INSERT INTO publications(run_id, fence) VALUES (?, ?)")) {
-                                                                        insert.setObject(
-                                                                                1, context.runId());
-                                                                        insert.setLong(
-                                                                                2, context.fence());
-                                                                        insert.executeUpdate();
-                                                                    }
-                                                                }))
-                                        .retry(2, Duration.ZERO)
-                                        .speculateAfter(Duration.ofMinutes(1)))
-                        .build();
+        var step =
+                Step.named("publish", FencingSchedulesIT::publish)
+                        .retry(2, Duration.ZERO)
+                        .speculateAfter(Duration.ofMinutes(1));
+        var workflow = Workflow.builder("fencing", 1).step(step).build();
         var engine = new Durque(dataSource, List.of(workflow));
         // Deliberately no uniqueness constraint: even identical duplicate writes must be visible.
         try (var connection = dataSource.getConnection();
@@ -83,14 +65,12 @@ class FencingSchedulesIT extends PostgresIT {
         var outcomes = List.of(Operation.COMMIT, Operation.FAIL, Operation.EXPIRE);
         for (var a : outcomes) {
             for (var b : outcomes) {
+                var claim = new Event("B", Operation.CLAIM);
+                var repeat = new Event("B", Operation.REDELIVER);
+                var senderB = List.of(claim, new Event("B", b), repeat);
                 for (int first = 0; first < 4; first++) {
                     for (int second = first + 1; second < 5; second++) {
-                        var events =
-                                new ArrayList<>(
-                                        List.of(
-                                                new Event("B", Operation.CLAIM),
-                                                new Event("B", b),
-                                                new Event("B", Operation.REDELIVER)));
+                        var events = new ArrayList<>(senderB);
                         events.add(first, new Event("A", a));
                         events.add(second, new Event("A", Operation.REDELIVER));
                         if (feasible(events)) {
@@ -110,55 +90,50 @@ class FencingSchedulesIT extends PostgresIT {
     private static boolean feasible(List<Event> events) {
         boolean committed = false;
         for (var event : events) {
-            if (committed
-                    && (event.operation() == Operation.CLAIM
-                            || event.operation() == Operation.EXPIRE)) {
+            var op = event.operation();
+            if (committed && (op == Operation.CLAIM || op == Operation.EXPIRE)) {
                 return false;
             }
-            committed |= event.operation() == Operation.COMMIT;
+            committed |= op == Operation.COMMIT;
         }
         return true;
     }
 
     private void exercise(Durque engine, List<Event> events) throws Exception {
         var run = engine.submit(new Submission("schedules", "fencing", 1, events.toString(), ""));
-        var deliveries = new LinkedHashMap<String, Delivery>();
-        deliveries.put("A", claim(engine, run, "A", 1, false));
+        var a = claim(engine, run, "A", 1, false);
+        Delivery b = null;
         boolean overlap = events.getFirst().operation() == Operation.CLAIM;
         Lease winner = null;
         for (var event : events) {
-            var delivery = deliveries.get(event.worker());
+            var delivery = event.worker().equals("A") ? a : b;
             switch (event.operation()) {
                 case CLAIM -> {
                     if (overlap) {
-                        makeHedgeDue(run);
+                        forceDue(HEDGE, run);
                     } else {
                         engine.reconcile(2);
                     }
-                    var next = claim(engine, run, "B", overlap ? 1 : 2, overlap);
-                    assertThat(next.lease().fence())
-                            .isNotEqualTo(deliveries.get("A").lease().fence());
-                    deliveries.put("B", next);
+                    b = claim(engine, run, "B", overlap ? 1 : 2, overlap);
+                    assertThat(b.lease().fence()).isNotEqualTo(a.lease().fence());
                 }
                 case EXPIRE -> {
-                    expire(delivery.lease());
-                    assertThat(engine.heartbeat(delivery.lease(), LEASE)).isFalse();
+                    var lease = delivery.lease();
+                    forceDue(EXPIRE_ATTEMPT, run, lease.fence());
+                    assertThat(engine.heartbeat(lease, LEASE)).isFalse();
                 }
-                case FAIL ->
-                        assertThat(
-                                        engine.fail(
-                                                delivery.lease(),
-                                                new IllegalStateException("failed")))
-                                .isEqualTo(winner == null);
-                case COMMIT -> {
+                case FAIL -> {
+                    var failure = new IllegalStateException("failed");
+                    assertThat(engine.fail(delivery.lease(), failure)).isEqualTo(winner == null);
+                }
+                case COMMIT, REDELIVER -> {
+                    boolean wins = event.operation() == Operation.COMMIT && winner == null;
                     assertThat(engine.complete(delivery.lease(), delivery.result()))
-                            .isEqualTo(winner == null);
-                    if (winner == null) {
+                            .isEqualTo(wins);
+                    if (wins) {
                         winner = delivery.lease();
                     }
                 }
-                case REDELIVER ->
-                        assertThat(engine.complete(delivery.lease(), delivery.result())).isFalse();
             }
         }
 
@@ -166,7 +141,7 @@ class FencingSchedulesIT extends PostgresIT {
         // Two failed siblings consume one round; sequential failures exhaust both rounds.
         if (winner == null && overlap) {
             var retry = claim(engine, run, "retry", 2, false);
-            for (var stale : deliveries.values()) {
+            for (var stale : List.of(a, b)) {
                 assertThat(engine.complete(stale.lease(), stale.result())).isFalse();
             }
             assertThat(engine.complete(retry.lease(), retry.result())).isTrue();
@@ -185,11 +160,8 @@ class FencingSchedulesIT extends PostgresIT {
             assertThat(step.output()).isEqualTo(Long.toString(winner.fence()));
             assertThat(writes).containsExactly(winner.fence());
         }
-        assertThat(
-                        fences(
-                                "SELECT fence FROM durque.attempts WHERE run_id = ? AND status = 'ACTIVE'",
-                                run))
-                .isEmpty();
+        var active = "SELECT fence FROM durque.attempts WHERE run_id = ? AND status = 'ACTIVE'";
+        assertThat(fences(active, run)).isEmpty();
         assertThat(engine.claim("probe", LEASE)).isEmpty();
     }
 
@@ -203,30 +175,37 @@ class FencingSchedulesIT extends PostgresIT {
         return new Delivery(lease, engine.invoke(lease));
     }
 
-    private void makeHedgeDue(UUID run) throws SQLException {
-        try (var connection = dataSource.getConnection();
-                var update =
-                        connection.prepareStatement(
-                                """
-                                UPDATE durque.steps SET hedge_at = clock_timestamp()
-                                WHERE run_id = ? AND name = 'publish' AND hedge_at IS NOT NULL
-                                """)) {
-            update.setObject(1, run);
-            assertThat(update.executeUpdate()).isOne();
-        }
+    private static final String HEDGE =
+            """
+            UPDATE durque.steps SET hedge_at = clock_timestamp()
+            WHERE run_id = ? AND name = 'publish' AND hedge_at IS NOT NULL
+            """;
+    private static final String EXPIRE_ATTEMPT =
+            """
+            UPDATE durque.attempts SET expires_at = clock_timestamp()
+            WHERE run_id = ? AND fence = ? AND status = 'ACTIVE'
+            """;
+
+    private static StepResult publish(StepContext context) {
+        var insert = "INSERT INTO publications(run_id, fence) VALUES (?, ?)";
+        return StepResult.complete(Long.toString(context.fence()))
+                .withEffect(writeOne(insert, context.runId(), context.fence()));
     }
 
-    private void expire(Lease lease) throws SQLException {
-        try (var connection = dataSource.getConnection();
-                var update =
-                        connection.prepareStatement(
-                                """
-                                UPDATE durque.attempts SET expires_at = clock_timestamp()
-                                WHERE run_id = ? AND fence = ? AND status = 'ACTIVE'
-                                """)) {
-            update.setObject(1, lease.runId());
-            update.setLong(2, lease.fence());
-            assertThat(update.executeUpdate()).isOne();
+    private static SqlEffect writeOne(String sql, Object... args) {
+        return connection -> {
+            try (var update = connection.prepareStatement(sql)) {
+                for (int i = 0; i < args.length; i++) {
+                    update.setObject(i + 1, args[i]);
+                }
+                assertThat(update.executeUpdate()).isOne();
+            }
+        };
+    }
+
+    private void forceDue(String sql, Object... args) throws SQLException {
+        try (var connection = dataSource.getConnection()) {
+            writeOne(sql, args).apply(connection);
         }
     }
 
