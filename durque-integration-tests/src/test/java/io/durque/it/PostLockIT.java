@@ -27,7 +27,8 @@ class PostLockIT extends PostgresIT {
     private enum Write {
         COMPLETE,
         CHECKPOINT,
-        FAIL
+        FAIL,
+        HEARTBEAT
     }
 
     @ParameterizedTest
@@ -40,12 +41,13 @@ class PostLockIT extends PostgresIT {
                                         .retry(1, Duration.ZERO))
                         .build();
         var engine = new Durque(dataSource, List.of(workflow));
-        var id = engine.submit(new Submission("posts", "postLock", 1, write.name(), ""));
         var entered = new AtomicBoolean();
         SqlEffect effect = c -> entered.set(true);
         try (var executor = Executors.newVirtualThreadPerTaskExecutor();
                 var blocker = dataSource.getConnection();
                 var sql = blocker.createStatement()) {
+            sql.execute("TRUNCATE durque.tenants, durque.definitions CASCADE");
+            var id = engine.submit(new Submission("posts", "postLock", 1, write.name(), ""));
             var lease = engine.claim("writer", Duration.ofSeconds(1)).orElseThrow();
             assertThat(lease.runId()).isEqualTo(id);
             var before = engine.find(id).orElseThrow();
@@ -77,19 +79,14 @@ class PostLockIT extends PostgresIT {
                                                             lease,
                                                             new IllegalStateException("late")))
                                             .isFalse();
+                            case HEARTBEAT ->
+                                    assertThat(engine.heartbeat(lease, Duration.ofMinutes(1)))
+                                            .isFalse();
                         }
                     });
-            awaitCondition(
-                    sql,
-                    """
-                    SELECT EXISTS (SELECT 1 FROM pg_locks
-                        WHERE NOT granted AND pg_backend_pid() = ANY (pg_blocking_pids(pid)))
-                    """);
-            awaitCondition(
-                    sql,
-                    """
-                    SELECT expires_at <= clock_timestamp() FROM durque.attempts WHERE status = 'ACTIVE'
-                    """);
+            // Prove the writer was already blocked while live, and stayed blocked through expiry.
+            awaitBlockedWriter(sql, false);
+            awaitBlockedWriter(sql, true);
             blocker.commit();
             pending.get(5, SECONDS);
             assertThat(entered).isFalse();
@@ -98,13 +95,21 @@ class PostLockIT extends PostgresIT {
         }
     }
 
-    private static void awaitCondition(Statement sql, String query) {
+    private static void awaitBlockedWriter(Statement sql, boolean expired) {
+        String query =
+                """
+                SELECT expires_at <= clock_timestamp() FROM durque.attempts
+                WHERE status = 'ACTIVE' AND EXISTS (
+                    SELECT 1 FROM pg_locks
+                    WHERE NOT granted AND pg_backend_pid() = ANY (pg_blocking_pids(pid)))
+                """;
         await().pollInSameThread()
+                .pollDelay(Duration.ZERO)
                 .pollInterval(Duration.ofMillis(10))
                 .atMost(5, SECONDS)
                 .until(() -> {
                     try (var row = sql.executeQuery(query)) {
-                        return row.next() && row.getBoolean(1);
+                        return row.next() && row.getBoolean(1) == expired;
                     }
                 });
     }
