@@ -26,14 +26,7 @@ import org.springframework.web.bind.annotation.RestController;
 @RestController
 @RequestMapping("/api/v1")
 @ConditionalOnBooleanProperty(name = "durque.api.enabled", matchIfMissing = true)
-final class DurqueController {
-    private final Durque engine;
-    private final DurqueClient client;
-
-    DurqueController(Durque engine, DurqueClient client) {
-        this.engine = engine;
-        this.client = client;
-    }
+record DurqueController(Durque engine, DurqueClient client) {
 
     @PostMapping("/runs")
     ResponseEntity<AcceptedRun> submit(@RequestBody Submission submission) {
