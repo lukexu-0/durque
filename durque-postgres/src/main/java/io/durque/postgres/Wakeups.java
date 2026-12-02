@@ -23,11 +23,10 @@ final class Wakeups {
                     SELECT id, tenant FROM durque.runs
                     WHERE status IN ('RUNNING', 'COMPENSATING') AND fingerprint = ANY(?::text[])
                 ), saturated AS MATERIALIZED (
-                    SELECT r.tenant, min(a.expires_at) AS revisit
-                    FROM durque.attempts a JOIN durque.runs r ON r.id = a.run_id
-                    JOIN durque.tenants t ON t.name = r.tenant
+                    SELECT a.tenant, min(a.expires_at) AS revisit
+                    FROM durque.attempts a JOIN durque.tenants t ON t.name = a.tenant
                     WHERE a.status = 'ACTIVE' AND a.expires_at > (SELECT tick FROM moment)
-                    GROUP BY r.tenant, t.max_in_flight HAVING count(*) >= t.max_in_flight
+                    GROUP BY a.tenant, t.max_in_flight HAVING count(*) >= t.max_in_flight
                 ), jobs AS NOT MATERIALIZED (
                     SELECT r.tenant, s.bucket, coalesce(s.due_at, s.hedge_at) AS due
                     FROM durque.steps s JOIN supported r ON r.id = s.run_id
