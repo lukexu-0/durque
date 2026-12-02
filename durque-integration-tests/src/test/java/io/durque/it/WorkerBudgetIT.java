@@ -66,4 +66,31 @@ class WorkerBudgetIT extends PostgresIT {
         assertThat(calls).hasValue(1);
         assertThat(job.outcomes).containsExactly("delivery.send:succeeded");
     }
+
+    @BeforeAll
+    void gateRepliesAtCommit() {
+        Durque.migrate(dataSource);
+        // In the renewed case the original reply is stale but PostgreSQL still grants authority.
+        new JdbcTemplate(dataSource)
+                .execute(
+                        """
+                        CREATE FUNCTION delay_reply() RETURNS trigger LANGUAGE plpgsql AS $$
+                        BEGIN
+                            IF TG_OP = 'INSERT' AND NEW.worker IN ('renewed', 'expired') THEN
+                                PERFORM pg_advisory_xact_lock(17);
+                                IF NEW.worker = 'renewed' THEN
+                                    UPDATE durque.attempts SET expires_at =
+                                        clock_timestamp() + (NEW.expires_at - NEW.started_at)
+                                    WHERE fence = NEW.fence;
+                                END IF;
+                            ELSIF TG_OP = 'UPDATE' AND NEW.worker = 'blocked' THEN
+                                PERFORM pg_advisory_xact_lock(17);
+                            END IF;
+                            RETURN NEW;
+                        END; $$;
+                        CREATE CONSTRAINT TRIGGER delay_reply AFTER INSERT OR UPDATE ON durque.attempts
+                            DEFERRABLE INITIALLY DEFERRED FOR EACH ROW WHEN (NEW.status = 'ACTIVE')
+                            EXECUTE FUNCTION delay_reply()
+                        """);
+    }
 }
