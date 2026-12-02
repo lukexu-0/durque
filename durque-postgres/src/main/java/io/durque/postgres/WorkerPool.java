@@ -41,11 +41,7 @@ final class WorkerPool implements Worker {
     private final CompletableFuture<Void> drained;
     private volatile boolean closing;
 
-    static Worker start(Durque engine, WorkerConfig config, WorkerObserver observer) {
-        return new WorkerPool(engine, config, observer);
-    }
-
-    private WorkerPool(Durque engine, WorkerConfig config, WorkerObserver observer) {
+    WorkerPool(Durque engine, WorkerConfig config, WorkerObserver observer) {
         this.engine = Objects.requireNonNull(engine);
         this.config = Objects.requireNonNull(config);
         this.observer = Objects.requireNonNull(observer);
@@ -104,14 +100,19 @@ final class WorkerPool implements Worker {
                     continue;
                 }
                 try {
-                    Instant requested = WorkerTimers.now();
-                    var lease = engine.claim(config.id(), config.lease());
-                    if (lease.isPresent()) {
+                    var delivery = engine.delivery(config.id(), config.lease());
+                    if (delivery.isPresent()) {
                         active.incrementAndGet();
-                        actions.execute(new Attempt(lease.get(), requested));
+                        actions.execute(new Attempt(delivery.get()));
                         reportConcurrency();
                     } else {
-                        idle();
+                        // Register before probing so a submission racing the empty claim wakes us.
+                        engine.idleWorkers.add(changed);
+                        try {
+                            idle();
+                        } finally {
+                            engine.idleWorkers.remove(changed);
+                        }
                     }
                     retryMillis = 50;
                 } catch (DurqueException unavailable) {
@@ -132,25 +133,29 @@ final class WorkerPool implements Worker {
     }
 
     private void idle() throws InterruptedException {
-        if (closing || changed.availablePermits() != 0) {
-            return;
-        }
-        // Compare a DB-relative interval with a monotonic clock. An overdue result may indicate
-        // a contended row or a deadline crossed between the empty claim and this lookup.
-        Instant requested = WorkerTimers.now();
-        var remaining = engine.nextDelay();
-        if (remaining.isPresent() && remaining.get().compareTo(config.pollInterval()) < 0) {
-            var delay = remaining.get();
-            if (delay.isZero()) {
-                delay = Duration.ofMillis(10);
+        // A poll timeout needs only one deadline probe. Local completions wake the hot path
+        // directly; no connection is held while sleeping or waiting for an earlier deadline.
+        long poll = TimeUnit.NANOSECONDS.convert(config.pollInterval());
+        while (!closing && !changed.tryAcquire()) {
+            Instant requested = WorkerTimers.now();
+            var next = engine.nextDelay();
+            if (next.isEmpty() || next.get().compareTo(config.pollInterval()) >= 0) {
+                if (changed.tryAcquire(poll, TimeUnit.NANOSECONDS)) {
+                    return;
+                }
+            } else if (next.get().isZero()) {
+                // Contended scheduler turn or crossed deadline. Yield briefly, then retry.
+                changed.tryAcquire(Math.min(poll, 1_000_000), TimeUnit.NANOSECONDS);
+                return;
+            } else {
+                timers.schedule(wakeup, requested.plus(next.get()));
+                try {
+                    changed.tryAcquire(poll, TimeUnit.NANOSECONDS);
+                } finally {
+                    timers.cancel(wakeup);
+                }
+                return;
             }
-            timers.schedule(wakeup, requested.plus(delay));
-        }
-        try {
-            changed.tryAcquire(
-                    TimeUnit.NANOSECONDS.convert(config.pollInterval()), TimeUnit.NANOSECONDS);
-        } finally {
-            timers.cancel(wakeup);
         }
     }
 
@@ -173,20 +178,20 @@ final class WorkerPool implements Worker {
         private final Lease lease;
         private final Runnable heartbeat = this::renew;
         private final Runnable watchdog = this::expire;
-        private final Instant claimed;
+        private final Dispatch.Delivery delivery;
         private Instant giveUpAt;
         private Thread invoking;
         private boolean done;
         private volatile boolean lost;
 
-        Attempt(Lease lease, Instant requested) {
-            this.lease = lease;
-            claimed = requested;
+        Attempt(Dispatch.Delivery delivery) {
+            this.delivery = delivery;
+            this.lease = delivery.lease();
         }
 
         @Override
         public void run() {
-            try (var _ = TraceParent.open(lease.traceParent())) {
+            try (var _ = TraceParent.open(delivery.traceParent())) {
                 callbackScope.run(this::execute);
             }
         }
@@ -247,9 +252,18 @@ final class WorkerPool implements Worker {
         }
 
         private StepResult invoke() throws Exception {
+            var requested = delivery.requested();
+            if (!WorkerTimers.now().isBefore(requested.plus(renewalInterval))) {
+                // A delayed response can still contain a valid lease. Ask its authority before
+                // starting work rather than spending an attempt without invoking the handler.
+                requested = WorkerTimers.now();
+                if (!engine.heartbeat(lease, config.lease())) {
+                    throw new LostLeaseException("Lease expired in transit");
+                }
+            }
             synchronized (this) {
                 invoking = Thread.currentThread();
-                arm(claimed);
+                arm(requested);
             }
             try {
                 observe(() ->
