@@ -20,7 +20,10 @@ import java.util.Collection;
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.Semaphore;
 import javax.sql.DataSource;
 import org.flywaydb.core.Flyway;
 
@@ -28,6 +31,7 @@ import org.flywaydb.core.Flyway;
 public final class Durque {
     private final DataSource source;
     private final Catalog catalog;
+    final Set<Semaphore> idleWorkers = ConcurrentHashMap.newKeySet();
 
     public Durque(DataSource dataSource, Collection<Workflow> workflows) {
         source = Objects.requireNonNull(dataSource);
@@ -47,7 +51,7 @@ public final class Durque {
 
     /** Idempotent within a tenant. A conflicting use of the same key is rejected. */
     public UUID submit(Submission request) {
-        return Db.tx(source, c -> Submissions.create(c, catalog, request, null));
+        return published(Db.tx(source, c -> Submissions.create(c, catalog, request, null)));
     }
 
     /** Join a caller-owned application transaction. This method never commits or closes it. */
@@ -64,42 +68,39 @@ public final class Durque {
     }
 
     public Optional<RunView> find(UUID id) {
-        return Db.tx(source, c -> Runs.find(c, id));
+        return Db.read(source, c -> Runs.find(c, id));
     }
 
     public RunView at(UUID id, long revision) {
-        return Db.tx(source, c -> Runs.at(c, id, revision));
+        return Db.read(source, c -> Runs.at(c, id, revision));
     }
 
     public List<HistoryEntry> history(UUID id) {
-        return Db.tx(source, c -> Runs.history(c, id));
+        return Db.read(source, c -> Runs.history(c, id));
     }
 
     /**
      * Branch saved state, not application data. New work gets a new run identity and fresh fences.
      */
     public UUID fork(UUID id, long revision, String newKey) {
-        return Db.tx(source, c -> Submissions.fork(c, catalog, id, revision, newKey));
+        return published(Db.tx(source, c -> Submissions.fork(c, catalog, id, revision, newKey)));
+    }
+
+    private UUID published(UUID id) {
+        // An in-process hint only after our own COMMIT. Polling remains authoritative for
+        // caller-owned transactions, other JVMs and missed signals.
+        idleWorkers.forEach(Semaphore::release);
+        return id;
     }
 
     public void configureTenant(String name, TenantPolicy policy) {
         Text.identifier(name, "tenant");
-        Db.tx(
-                source,
-                c -> {
-                    Dispatch.tenant(c, name, policy);
-                    return null;
-                });
+        Db.write(source, c -> Dispatch.tenant(c, name, policy));
     }
 
     public void configureBucket(String name, BucketPolicy policy) {
         Text.identifier(name, "bucket");
-        Db.tx(
-                source,
-                c -> {
-                    Dispatch.bucket(c, name, policy);
-                    return null;
-                });
+        Db.write(source, c -> Dispatch.bucket(c, name, policy));
     }
 
     public Worker start(WorkerConfig config) {
@@ -107,7 +108,7 @@ public final class Durque {
     }
 
     public Worker start(WorkerConfig config, WorkerObserver observer) {
-        return WorkerPool.start(this, config, observer);
+        return new WorkerPool(this, config, observer);
     }
 
     /**
@@ -116,24 +117,35 @@ public final class Durque {
     public Optional<Lease> claim(String worker, Duration lease) {
         Text.identifier(worker, "worker id");
         requireLease(lease);
+        return delivery(worker, lease).map(Dispatch.Delivery::lease);
+    }
+
+    Optional<Dispatch.Delivery> delivery(String worker, Duration lease) {
         return Db.tx(
                 source,
                 c -> {
-                    Attempts.reconcile(c, catalog, 1);
+                    // Never hold a recovered run lock while entering a new tenant's rotation.
+                    if (Attempts.reconcile(c, catalog, 1) != 0) {
+                        c.commit();
+                    }
                     return Dispatch.claim(c, catalog, worker, lease);
                 });
     }
 
     public boolean heartbeat(Lease lease, Duration extension) {
         requireLease(extension);
-        return Db.tx(source, c -> Dispatch.heartbeat(c, lease, extension));
+        var workflow = catalog.find(lease.workflow(), lease.version());
+        return workflow != null
+                && Db.tx(
+                        source,
+                        c -> Dispatch.heartbeat(c, lease, workflow.fingerprint(), extension));
     }
 
     /** Execute action code without holding a connection, run lock, or database transaction. */
     public StepResult invoke(Lease lease) throws Exception {
         var workflow = catalog.require(lease.workflow(), lease.version());
         var context =
-                Db.tx(
+                Db.read(
                         source,
                         c ->
                                 Attempts.context(
@@ -150,12 +162,7 @@ public final class Durque {
     public void checkpoint(Lease lease, String progress, SqlEffect effect) {
         Text.validate(progress, "progress");
         var workflow = catalog.require(lease.workflow(), lease.version());
-        Db.tx(
-                source,
-                c -> {
-                    Attempts.checkpoint(c, workflow, lease, progress, effect);
-                    return null;
-                });
+        Db.write(source, c -> Attempts.checkpoint(c, workflow, lease, progress, effect));
     }
 
     /** False means the attempt lost authority; in that case the result's effect was not invoked. */
@@ -178,11 +185,11 @@ public final class Durque {
     }
 
     public Optional<Instant> nextDeadline() {
-        return Db.tx(source, c -> Wakeups.next(c, catalog).map(Wakeups.Deadline::at));
+        return Db.read(source, c -> Wakeups.next(c, catalog).map(Wakeups.Deadline::at));
     }
 
     Optional<Duration> nextDelay() {
-        return Db.tx(source, c -> Wakeups.next(c, catalog).map(Wakeups.Deadline::delay));
+        return Db.read(source, c -> Wakeups.next(c, catalog).map(Wakeups.Deadline::delay));
     }
 
     private static void requireLease(Duration duration) {
