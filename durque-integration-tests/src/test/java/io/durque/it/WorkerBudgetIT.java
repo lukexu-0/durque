@@ -93,4 +93,55 @@ class WorkerBudgetIT extends PostgresIT {
                             EXECUTE FUNCTION delay_reply()
                         """);
     }
+
+    @ParameterizedTest
+    @CsvSource({
+        "renewed, SUCCEEDED, 0, renewed.send:succeeded",
+        "expired, FAILED, 1, unpaired:expired.send:lost",
+        "blocked, FAILED, 0, blocked.send:lost"
+    })
+    void delayedRepliesRespectStoreAuthorityAndAnIndependentWatchdog(
+            String stage, RunStatus status, int notEntered, String outcome) throws Exception {
+        var gate = new Gate(1);
+        var job = new Job(dataSource, stage, Step.named("send", gate).retry(1, Duration.ZERO));
+        var config = single(stage, 1000, 50);
+        boolean heartbeat = stage.equals("blocked");
+        try (var blocker = dataSource.getConnection();
+                var sql = blocker.createStatement()) {
+            blocker.setAutoCommit(false);
+            var lock = "SELECT pg_advisory_xact_lock(17)";
+            if (!heartbeat) {
+                sql.execute(lock);
+            }
+            try (var _ = job.start(config)) {
+                try (gate) {
+                    if (heartbeat) {
+                        expect(gate.entered);
+                        sql.execute(lock);
+                    }
+                    String blocked =
+                            """
+                            SELECT FROM pg_locks WHERE NOT granted
+                            AND pg_backend_pid() = ANY (pg_blocking_pids(pid))
+                            """;
+                    var wait = await().pollInSameThread().atMost(5, SECONDS);
+                    wait.during(config.lease())
+                            .until(() -> {
+                                try (var rows = sql.executeQuery(blocked)) {
+                                    return rows.next();
+                                }
+                            });
+                    if (heartbeat) {
+                        expect(gate.interrupted); // The watchdog cannot wait for the blocked
+                        // heartbeat.
+                    }
+                } finally {
+                    blocker.commit();
+                }
+                assertThat(job.terminal(10).status()).isEqualTo(status);
+            }
+        }
+        assertThat(gate.entered.getCount()).isEqualTo(notEntered);
+        assertThat(job.outcomes).containsExactly(outcome);
+    }
 }
