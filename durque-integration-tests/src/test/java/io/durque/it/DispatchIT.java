@@ -11,10 +11,12 @@ import io.durque.TenantPolicy;
 import io.durque.Workflow;
 import io.durque.postgres.Durque;
 import io.durque.postgres.Lease;
+import java.math.BigDecimal;
 import java.sql.SQLException;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -22,6 +24,8 @@ import java.util.concurrent.CyclicBarrier;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 class DispatchIT extends PostgresIT {
     private static final Duration LEASE = Duration.ofMinutes(2);
@@ -73,6 +77,66 @@ class DispatchIT extends PostgresIT {
         }
         assertThat(order)
                 .containsExactly("medium", "medium", "medium", "expensive", "medium", "cheap");
+    }
+
+    // With one job per continuously eligible queue, literal round-by-round service is
+    // ordered by the first affordable visit, with initial rotation order breaking ties.
+    @ParameterizedTest
+    @ValueSource(ints = {1, 2, 33, 65})
+    void skipsOnlyEmptyRoundsAcrossPageBoundaries(int size) {
+        record Due(UUID id, int visit) {}
+        var flows = new ArrayList<Workflow>();
+        var expected = new ArrayList<Due>();
+        for (int i = 0; i < size; i++) {
+            flows.add(workflow("q" + size + "-" + i, work().cost(100 - i % 7)));
+        }
+        Durque engine = new Durque(dataSource, flows);
+        for (int i = 0; i < size; i++) {
+            int weight = 1 + i % 9;
+            var flow = flows.get(i);
+            engine.configureTenant(flow.name(), new TenantPolicy(weight, 1));
+            UUID id = submit(engine, flow.name(), flow, "order");
+            int visits = 1;
+            while (visits * weight < flow.step("work").cost()) {
+                visits++;
+            }
+            expected.add(new Due(id, visits));
+        }
+        expected.sort(Comparator.comparingInt(Due::visit));
+        for (var due : expected) {
+            assertThat(take(engine).runId()).isEqualTo(due.id());
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(doubles = {1e-25, 1e-10, 0.0001234567891234567})
+    void everyCommittedDebitPreservesExactFractionalProgress(double rate) throws SQLException {
+        String name = "precise" + Long.toHexString(Double.doubleToLongBits(rate));
+        Workflow flow = workflow(name, work().bucket(name));
+        Durque engine = engine(flow);
+        engine.configureBucket(name, new BucketPolicy(5, rate));
+        try (var c = dataSource.getConnection();
+                var read =
+                        c.prepareStatement(
+                                "SELECT tokens, updated_at FROM durque.buckets WHERE name = ?")) {
+            read.setString(1, name);
+            Instant first = null;
+            for (int spent = 1; spent <= 5; spent++) {
+                UUID id = submit(engine, name, flow, "key" + spent);
+                assertThat(take(engine).runId()).isEqualTo(id);
+                try (var row = read.executeQuery()) {
+                    assertThat(row.next()).isTrue();
+                    var now = row.getTimestamp(2).toInstant();
+                    if (first == null) {
+                        first = now;
+                    }
+                    var elapsed = BigDecimal.valueOf(Duration.between(first, now).toNanos(), 9);
+                    var earned = elapsed.multiply(BigDecimal.valueOf(rate));
+                    assertThat(row.getBigDecimal(1))
+                            .isEqualByComparingTo(BigDecimal.valueOf(5 - spent).add(earned));
+                }
+            }
+        }
     }
 
     @Test
@@ -207,20 +271,26 @@ class DispatchIT extends PostgresIT {
         Durque engine = engine(flow);
         submit(engine, "pulses", flow, "failed");
         Lease active = take(engine);
-        Lease impostor =
-                new Lease(
-                        active.runId(),
-                        active.workflow(),
-                        active.version(),
-                        active.step(),
-                        active.attempt(),
-                        active.fence(),
-                        "not-the-owner",
-                        false,
-                        false,
-                        active.expiresAt(),
-                        active.traceParent());
-        assertThat(engine.heartbeat(impostor, LEASE)).isFalse();
+        // Only the expiry copy may differ after renewal. Every component of physical identity
+        // and the immutable workflow binding must match the store for every kind of write.
+        for (int field = 0; field < 9; field++) {
+            var impostor =
+                    new Lease(
+                            field == 0 ? new UUID(0, 1) : active.runId(),
+                            field == 1 ? "alien" : active.workflow(),
+                            field == 2 ? 0 : active.version(),
+                            field == 3 ? "other" : active.step(),
+                            field == 4 ? 2 : active.attempt(),
+                            field == 5 ? -1 : active.fence(),
+                            field == 6 ? "not-the-owner" : active.worker(),
+                            field == 7,
+                            field == 8,
+                            active.expiresAt());
+            assertThat(engine.heartbeat(impostor, LEASE.plusHours(1)))
+                    .as("field %d", field)
+                    .isFalse();
+        }
+        assertThat(engine.nextDeadline()).contains(active.expiresAt());
         assertThat(engine.heartbeat(active, LEASE.plusMinutes(1))).isTrue();
         assertThat(engine.nextDeadline().orElseThrow()).isAfter(active.expiresAt());
         assertThat(engine.fail(active, new IllegalStateException("handler failed"))).isTrue();
