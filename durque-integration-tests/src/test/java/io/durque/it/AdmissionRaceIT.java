@@ -4,6 +4,7 @@ import static java.util.concurrent.TimeUnit.SECONDS;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.awaitility.Awaitility.await;
 
+import com.zaxxer.hikari.HikariDataSource;
 import io.durque.Step;
 import io.durque.StepResult;
 import io.durque.Submission;
@@ -25,9 +26,15 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import org.awaitility.core.ConditionFactory;
 import org.junit.jupiter.api.BeforeAll;
-import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.parallel.Execution;
+import org.junit.jupiter.api.parallel.ExecutionMode;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.postgresql.PGConnection;
 
+@Execution(ExecutionMode.SAME_THREAD)
 class AdmissionRaceIT extends PostgresIT {
     private static final Duration LEASE = Duration.ofMinutes(1);
 
@@ -52,13 +59,29 @@ class AdmissionRaceIT extends PostgresIT {
         }
     }
 
-    @Test
-    void anUncommittedRenewalStillOccupiesTheOnlySlotAfterTheOldDeadline() throws Exception {
+    @BeforeEach
+    void resetQueuesAndPins() throws SQLException {
+        try (var connection = dataSource.getConnection();
+                var sql = connection.createStatement()) {
+            sql.execute("TRUNCATE durque.tenants, durque.definitions CASCADE");
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(ints = {1, 2})
+    void anUncommittedRenewalStillOccupiesItsSlotAfterTheOldDeadline(int quota) throws Exception {
         var owner = engine(Workflow.builder("running", 1).step(work()).build());
         var other = engine(Workflow.builder("waiting", 1).step(work()).build());
-        owner.configureTenant("limited", new TenantPolicy(1, 1));
+        owner.configureTenant("limited", new TenantPolicy(1, quota));
+        var peers = new ArrayList<Callable<Boolean>>();
+        for (int i = 1; i < quota; i++) {
+            owner.submit(new Submission("limited", "running", 1, "peer-" + i, ""));
+            var peer = owner.claim("peer-" + i, LEASE).orElseThrow();
+            peers.add(() -> owner.heartbeat(peer, LEASE));
+        }
         owner.submit(new Submission("limited", "running", 1, "a", ""));
         var queued = other.submit(new Submission("limited", "waiting", 1, "b", ""));
+        other.submit(new Submission("limited", "waiting", 1, "overflow", ""));
         var active = owner.claim("renewer", Duration.ofSeconds(1)).orElseThrow();
 
         // The other dispatcher cannot reconcile the apparently expired, unsupported workflow.
@@ -67,73 +90,149 @@ class AdmissionRaceIT extends PostgresIT {
                         "UPDATE:renewer",
                         () -> owner.heartbeat(active, LEASE),
                         other,
-                        active.expiresAt());
+                        active.expiresAt(),
+                        peers);
         assertThat(race.leader()).isTrue();
         assertThat(race.challenger()).isEmpty();
         assertThat(other.claim("afterRenewal", LEASE)).isEmpty();
         assertThat(owner.complete(active, StepResult.complete("done"))).isTrue();
         assertThat(other.claim("next", LEASE).orElseThrow().runId()).isEqualTo(queued);
+        assertThat(other.claim("overflow", LEASE)).isEmpty();
     }
 
-    @Test
-    void overlappingDispatchersSpendThreePriorityTurnsBeforeRotating() throws Exception {
+    @ParameterizedTest
+    @ValueSource(strings = {"TRANSACTION_REPEATABLE_READ", "TRANSACTION_SERIALIZABLE"})
+    void poolDefaultsCannotHideARenewalBetweenRecoveryAndAdmission(String isolation)
+            throws Exception {
+        var owner = engine(Workflow.builder("owner", 1).step(work()).build());
+        owner.configureTenant("one", new TenantPolicy(1, 1));
+        owner.submit(new Submission("one", "owner", 1, "old", ""));
+        try (var pool = new HikariDataSource();
+                var threads = Executors.newVirtualThreadPerTaskExecutor();
+                var gate = dataSource.getConnection();
+                var sql = gate.createStatement()) {
+            pool.setJdbcUrl(jdbcUrl);
+            pool.setUsername(username);
+            pool.setPassword(password);
+            pool.setTransactionIsolation(isolation);
+            var other =
+                    new Durque(pool, List.of(Workflow.builder("other", 1).step(work()).build()));
+            var queued = other.submit(new Submission("one", "other", 1, "new", ""));
+            var lease = owner.claim("live", Duration.ofSeconds(1)).orElseThrow();
+            // The claim has taken a reconciliation snapshot when the queue query reaches buckets.
+            gate.setAutoCommit(false);
+            sql.execute("LOCK TABLE durque.buckets IN ACCESS EXCLUSIVE MODE");
+            var claim = threads.submit(() -> other.claim("contender", LEASE));
+            try {
+                awaitWaiter(gate, Instant.EPOCH);
+                assertThat(owner.heartbeat(lease, LEASE)).isTrue();
+                awaitWaiter(gate, lease.expiresAt());
+            } finally {
+                gate.rollback();
+            }
+            assertThat(claim.get(5, SECONDS)).isEmpty();
+            assertThat(owner.complete(lease, StepResult.complete("done"))).isTrue();
+            assertThat(other.claim("after", LEASE).orElseThrow().runId()).isEqualTo(queued);
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(ints = {1, 3, 100})
+    void aRenewingTenantCannotStallAnotherTenant(int weight) throws Exception {
+        var engine = engine(Workflow.builder("mail", 1).step(work()).build());
+        engine.configureTenant("first", new TenantPolicy(weight, 3));
+        var priority = engine.submit(new Submission("first", "mail", 1, "held", ""));
+        var available = engine.submit(new Submission("other", "mail", 1, "free", ""));
+        try (var renewal = dataSource.getConnection();
+                var sql = renewal.createStatement()) {
+            renewal.setAutoCommit(false);
+            sql.execute("SELECT FROM durque.tenants WHERE name = 'first' FOR SHARE");
+            assertThat(engine.claim("ready", LEASE).orElseThrow().runId()).isEqualTo(available);
+            renewal.rollback();
+        }
+        assertThat(engine.claim("resumed", LEASE).orElseThrow().runId()).isEqualTo(priority);
+    }
+
+    @ParameterizedTest
+    @ValueSource(ints = {1, 3, 4})
+    void overlappingDispatchersSpendExactlyOneQuantumPerRotation(int weight) throws Exception {
         var priority = Workflow.builder("priority", 1).step(work()).build();
         var regular = Workflow.builder("regular", 1).step(work()).build();
         var first = engine(priority, regular);
         var second = engine(priority, regular);
-        first.configureTenant("gold", new TenantPolicy(3, 10));
-        first.configureTenant("silver", new TenantPolicy(1, 10));
-        for (int i = 0; i < 4; i++) {
+        int window = 2 * (weight + 1);
+        first.configureTenant("gold", new TenantPolicy(weight, window));
+        first.configureTenant("silver", new TenantPolicy(1, window));
+        for (int i = 0; i < window; i++) {
             first.submit(new Submission("gold", "priority", 1, "job-" + i, ""));
             first.submit(new Submission("silver", "regular", 1, "job-" + i, ""));
         }
 
-        var order = new ArrayList<String>();
-        for (int pair = 0; pair < 2; pair++) {
+        var order = new ArrayList<Lease>(window);
+        while (order.size() < window) {
             var race =
                     raceClaim(
                             "INSERT:leader",
                             () -> first.claim("leader", LEASE).orElseThrow(),
                             second,
-                            Instant.EPOCH);
-            order.add(race.leader().workflow());
+                            Instant.EPOCH,
+                            List.of());
+            order.add(race.leader());
             // A dispatcher that yielded the contested turn retries after the leader commits.
             var next = race.challenger().or(() -> second.claim("retry", LEASE));
-            order.add(next.orElseThrow().workflow());
+            order.add(next.orElseThrow());
         }
-        assertThat(order).containsExactly("priority", "priority", "priority", "regular");
+        assertThat(order).extracting(Lease::runId).doesNotHaveDuplicates();
+        for (int turn = 1; turn <= window; turn++) {
+            assertThat(order.get(turn - 1).workflow())
+                    .as("turn %d", turn)
+                    .isEqualTo(turn % (weight + 1) == 0 ? "regular" : "priority");
+        }
     }
 
-    @Test
-    void losingALatestSubmissionDoesNotPinTheUnusedDefinition() throws Exception {
-        var v1 = engine(Workflow.builder("upgrade", 1).step(work()).build());
-        var v2 = engine(Workflow.builder("upgrade", 2).step(work()).build());
+    @ParameterizedTest
+    @CsvSource({"1, 2", "2, 1"})
+    void losingALatestSubmissionDoesNotPinTheUnusedDefinition(int winning, int losing)
+            throws Exception {
+        var first = engine(Workflow.builder("upgrade", winning).step(work()).build());
+        var second = engine(Workflow.builder("upgrade", losing).step(work()).build());
         // Ensure the duplicate waits on the run key, not on creation of the tenant.
-        v1.configureTenant("rollout", new TenantPolicy(1, 10));
+        first.configureTenant("rollout", new TenantPolicy(1, 10));
         var request = new Submission("rollout", "upgrade", 0, "same", "");
         try (var threads = Executors.newVirtualThreadPerTaskExecutor();
                 var connection = dataSource.getConnection()) {
             connection.setAutoCommit(false);
-            var winner = v1.submit(connection, request);
-            var duplicate = threads.submit(() -> v2.submit(request));
+            var winner = first.submit(connection, request);
+            var duplicate = threads.submit(() -> second.submit(request));
             try {
                 awaitWaiter(connection, Instant.EPOCH);
             } finally {
                 connection.commit();
             }
             assertThat(duplicate.get(5, SECONDS)).isEqualTo(winner);
-            assertThat(v1.find(winner).orElseThrow().version()).isEqualTo(1);
+            assertThat(first.find(winner).orElseThrow().version()).isEqualTo(winning);
+            assertThat(first.claim("original", LEASE).orElseThrow().runId()).isEqualTo(winner);
         }
 
         var revised =
-                engine(Workflow.builder("upgrade", 2).revision("revised").step(work()).build());
+                engine(
+                        Workflow.builder("upgrade", losing)
+                                .revision("revised")
+                                .step(work())
+                                .build());
         var next = revised.submit(new Submission("rollout", "upgrade", 0, "new", ""));
+        assertThat(revised.find(next).orElseThrow().version()).isEqualTo(losing);
         assertThat(revised.claim("upgraded", LEASE).orElseThrow().runId()).isEqualTo(next);
     }
 
     private record Race<T>(T leader, Optional<Lease> challenger) {}
 
-    private <T> Race<T> raceClaim(String gate, Callable<T> action, Durque other, Instant notBefore)
+    private <T> Race<T> raceClaim(
+            String gate,
+            Callable<T> action,
+            Durque other,
+            Instant notBefore,
+            List<Callable<Boolean>> peers)
             throws Exception {
         try (var threads = Executors.newVirtualThreadPerTaskExecutor();
                 var blocker = dataSource.getConnection()) {
@@ -145,6 +244,10 @@ class AdmissionRaceIT extends PostgresIT {
                 lock.execute();
                 leader = threads.submit(action);
                 int committing = awaitWaiter(blocker, notBefore);
+                // Renewals share the tenant barrier; a peer must finish before we open the gate.
+                for (var peer : peers) {
+                    assertThat(threads.submit(peer).get(5, SECONDS)).isTrue();
+                }
                 challenger = threads.submit(() -> other.claim("challenger", LEASE));
                 // Release only once the challenger has made its decision or is waiting for the
                 // leader.
@@ -179,7 +282,8 @@ class AdmissionRaceIT extends PostgresIT {
     }
 
     private static ConditionFactory poll() {
-        return await().pollDelay(Duration.ZERO)
+        return await().pollInSameThread()
+                .pollDelay(Duration.ZERO)
                 .pollInterval(Duration.ofMillis(10))
                 .atMost(5, SECONDS);
     }
