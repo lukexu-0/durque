@@ -1,61 +1,79 @@
 package io.durque.spring;
 
+import static org.springframework.transaction.support.TransactionSynchronizationManager.getResource;
+import static org.springframework.transaction.support.TransactionSynchronizationManager.getResourceMap;
+import static org.springframework.transaction.support.TransactionSynchronizationManager.isActualTransactionActive;
+import static org.springframework.transaction.support.TransactionSynchronizationManager.isSynchronizationActive;
+
 import io.durque.Submission;
 import io.durque.postgres.Durque;
 import io.micrometer.observation.Observation;
 import io.micrometer.observation.ObservationRegistry;
+import java.io.Serial;
+import java.sql.Connection;
 import java.util.UUID;
 import javax.sql.DataSource;
+import org.springframework.jdbc.datasource.ConnectionHolder;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
-import org.springframework.jdbc.datasource.DataSourceUtils;
-import org.springframework.transaction.IllegalTransactionStateException;
-import org.springframework.transaction.TransactionDefinition;
-import org.springframework.transaction.support.TransactionSynchronizationManager;
-import org.springframework.transaction.support.TransactionTemplate;
 
 /** Submits work atomically with the host application's Spring JDBC transaction. */
 public final class DurqueClient {
     private final Durque engine;
-    private final DataSource dataSource;
+    private final JdbcTransactions transactions;
     private final ObservationRegistry observations;
-    private final TransactionTemplate enlisted;
 
     public DurqueClient(Durque engine, DataSource dataSource, ObservationRegistry observations) {
         this.engine = engine;
-        this.dataSource = dataSource;
+        this.transactions = new JdbcTransactions(dataSource);
         this.observations = observations;
-        var manager = new DataSourceTransactionManager(dataSource);
-        // Leave the rollback decision to the host if it catches a submission failure.
-        manager.setGlobalRollbackOnParticipationFailure(false);
-        enlisted = new TransactionTemplate(manager);
-        enlisted.setPropagationBehavior(TransactionDefinition.PROPAGATION_MANDATORY);
     }
 
     /** Uses a standalone transaction only if the caller has no active transaction. */
     public UUID submit(Submission submission) {
         return Observation.createNotStarted("durque.submit", observations)
-                .observe(() -> submitInContext(submission));
+                .observe(() -> {
+                    Connection connection = transactions.current();
+                    return connection == null
+                            ? engine.submit(submission)
+                            : engine.submit(connection, submission);
+                });
     }
 
-    private UUID submitInContext(Submission submission) {
-        if (!TransactionSynchronizationManager.isActualTransactionActive()) {
-            return engine.submit(submission);
-        }
-        // Synchronization can bind a connection for cleanup without enlisting it for commit.
-        try {
-            return enlisted.execute(status -> submitEnlisted(submission));
-        } catch (IllegalTransactionStateException e) {
-            throw new IllegalStateException(
-                    "The active transaction does not manage Durque's DataSource", e);
-        }
-    }
+    private static final class JdbcTransactions extends DataSourceTransactionManager {
+        @Serial private static final long serialVersionUID = 1L;
 
-    private UUID submitEnlisted(Submission submission) {
-        var connection = DataSourceUtils.getConnection(dataSource);
-        try {
-            return engine.submit(connection, submission);
-        } finally {
-            DataSourceUtils.releaseConnection(connection, dataSource);
+        JdbcTransactions(DataSource source) {
+            super(source);
+        }
+
+        Connection current() {
+            boolean active = isActualTransactionActive();
+            boolean synchronizedScope = isSynchronizationActive();
+            // AFTER_COMMIT events run after synchronization ends but before JDBC cleanup.
+            if (active && !synchronizedScope) {
+                throw new IllegalStateException("Cannot submit after transaction completion");
+            }
+            // Spring can also bind a connection just for cleanup. Use its JDBC enlistment test.
+            if (getResource(getResourceFactory()) instanceof ConnectionHolder holder
+                    && isExistingTransaction(doGetTransaction())) {
+                return holder.getConnection();
+            }
+            if (active || (!synchronizedScope && hasBoundTransaction())) {
+                throw new IllegalStateException(
+                        "The active transaction does not manage Durque's DataSource");
+            }
+            return null;
+        }
+
+        // SYNCHRONIZATION_NEVER leaves both thread flags unset, even on another DataSource.
+        private static boolean hasBoundTransaction() {
+            for (Object resource : getResourceMap().values()) {
+                if (resource instanceof ConnectionHolder holder
+                        && holder.isSynchronizedWithTransaction()) {
+                    return true;
+                }
+            }
+            return false;
         }
     }
 }
