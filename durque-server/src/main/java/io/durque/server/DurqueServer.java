@@ -30,15 +30,13 @@ public class DurqueServer {
                         .disable(MapperFeature.ALLOW_COERCION_OF_SCALARS)
                         .withCoercionConfig(
                                 LogicalType.Textual,
-                                config ->
-                                        config.setCoercion(
-                                                        CoercionInputShape.Integer,
-                                                        CoercionAction.Fail)
-                                                .setCoercion(
-                                                        CoercionInputShape.Float,
-                                                        CoercionAction.Fail)
-                                                .setCoercion(
-                                                        CoercionInputShape.Boolean,
-                                                        CoercionAction.Fail));
+                                config -> {
+                                    config.setCoercion(
+                                            CoercionInputShape.Integer, CoercionAction.Fail);
+                                    config.setCoercion(
+                                            CoercionInputShape.Float, CoercionAction.Fail);
+                                    config.setCoercion(
+                                            CoercionInputShape.Boolean, CoercionAction.Fail);
+                                });
     }
 }
