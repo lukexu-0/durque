@@ -6,6 +6,7 @@ import static org.awaitility.Awaitility.await;
 
 import io.durque.Action;
 import io.durque.RunStatus;
+import io.durque.RunView;
 import io.durque.Step;
 import io.durque.StepContext;
 import io.durque.StepResult;
@@ -21,23 +22,59 @@ import java.io.IOException;
 import java.time.Duration;
 import java.util.List;
 import java.util.Optional;
+import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.CountDownLatch;
+import javax.sql.DataSource;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.postgresql.ds.PGSimpleDataSource;
 
 class WorkerIT extends PostgresIT {
-    private static WorkerConfig config(String id, int min, int max) {
-        return new WorkerConfig(
-                id, min, max, Duration.ofSeconds(3), Duration.ofMillis(50), Duration.ofSeconds(30));
+    static WorkerConfig single(String id, long leaseMs, long pollMs) {
+        var lease = Duration.ofMillis(leaseMs);
+        return new WorkerConfig(id, 1, 1, lease, Duration.ofMillis(pollMs), Duration.ofSeconds(1));
     }
 
-    private static final class Signals implements WorkerObserver {
+    static void expect(CountDownLatch signal) throws InterruptedException {
+        assertThat(signal.await(10, SECONDS)).isTrue();
+    }
+
+    static final class Job implements WorkerObserver {
+        final Durque engine;
+        final UUID id;
+        final ConcurrentLinkedQueue<String> outcomes = new ConcurrentLinkedQueue<>();
+        final CountDownLatch unavailable = new CountDownLatch(1);
         private final ThreadLocal<String> started = new ThreadLocal<>();
-        private final ConcurrentLinkedQueue<String> outcomes = new ConcurrentLinkedQueue<>();
-        private final CountDownLatch unavailable = new CountDownLatch(1);
         private volatile int active;
+
+        Job(DataSource source, String name, Step.Builder... steps) {
+            var flow = Workflow.builder(name, 1);
+            for (var step : steps) {
+                flow.step(step);
+            }
+            engine = new Durque(source, List.of(flow.build()));
+            id = engine.submit(new Submission(name, name, 1, "request", ""));
+        }
+
+        Worker start(WorkerConfig config) {
+            return engine.start(config, this);
+        }
+
+        RunView run() {
+            return engine.find(id).orElseThrow();
+        }
+
+        StepView step(String name) {
+            return run().steps().get(name);
+        }
+
+        RunView terminal(int seconds) {
+            return await().atMost(seconds, SECONDS)
+                    .until(this::run, view -> view.status().terminal());
+        }
 
         @Override
         public void starting(String name, String step, boolean speculative, boolean compensation) {
@@ -52,8 +89,9 @@ class WorkerIT extends PostgresIT {
                 boolean compensation,
                 Duration elapsed,
                 String outcome) {
-            if (Thread.currentThread().isVirtual() && (name + "." + step).equals(started.get())) {
-                outcomes.add(started.get() + ":" + outcome);
+            var key = name + "." + step;
+            if (Thread.currentThread().isVirtual()) {
+                outcomes.add((key.equals(started.get()) ? "" : "unpaired:") + key + ":" + outcome);
             }
         }
 
@@ -68,12 +106,12 @@ class WorkerIT extends PostgresIT {
         }
     }
 
-    private static final class GatedAction implements Action {
-        private final CountDownLatch entered;
+    static final class Gate implements Action, AutoCloseable {
+        final CountDownLatch entered;
+        final CountDownLatch interrupted = new CountDownLatch(1);
         private final CountDownLatch release = new CountDownLatch(1);
-        private final CountDownLatch interrupted = new CountDownLatch(1);
 
-        GatedAction(int participants) {
+        Gate(int participants) {
             entered = new CountDownLatch(participants);
         }
 
@@ -90,303 +128,204 @@ class WorkerIT extends PostgresIT {
             }
             return StepResult.complete(context.step());
         }
+
+        @Override
+        public void close() {
+            release.countDown();
+        }
     }
 
     @Test
-    void runsOnlyAdmittedActionsInParallelAndPairsObserverCallbacksOnTheirVirtualThreads()
-            throws Exception {
-        var action = new GatedAction(2);
-        var workflow =
-                Workflow.builder("parallel", 1)
-                        .step(Step.named("a", action))
-                        .step(Step.named("b", action))
-                        .step(Step.named("c", action))
-                        .build();
-        var engine = new Durque(dataSource, List.of(workflow));
-        var id = engine.submit(new Submission("parallel", "parallel", 1, "key", ""));
-        var observer = new Signals();
-        try (Worker worker = engine.start(config("parallel", 2, 3), observer)) {
-            try {
-                assertThat(action.entered.await(10, SECONDS)).isTrue();
+    void onlyAdmittedActionsRunAndPairCallbacksOnTheirVirtualThreads() throws Exception {
+        var gate = new Gate(2);
+        var a = Step.named("a", gate);
+        var job = new Job(dataSource, "parallel", a, Step.named("b", gate), Step.named("c", gate));
+        var config =
+                new WorkerConfig(
+                        "parallel",
+                        2,
+                        3,
+                        Duration.ofSeconds(3),
+                        Duration.ofMillis(50),
+                        Duration.ofSeconds(30));
+        try (var worker = job.start(config)) {
+            try (gate) {
+                expect(gate.entered);
                 assertThat(worker.active()).isEqualTo(2);
-                await().atMost(10, SECONDS).until(() -> observer.active == 2);
-                assertThat(engine.find(id).orElseThrow().steps().values())
+                await().atMost(10, SECONDS).until(() -> job.active == 2);
+                assertThat(job.run().steps().values())
                         .extracting(StepView::status)
                         .containsExactlyInAnyOrder(
                                 StepStatus.RUNNING, StepStatus.RUNNING, StepStatus.READY);
-            } finally {
-                action.release.countDown();
             }
-            await().atMost(10, SECONDS)
-                    .until(() -> engine.find(id).orElseThrow().status() == RunStatus.SUCCEEDED);
+            assertThat(job.terminal(10).status()).isEqualTo(RunStatus.SUCCEEDED);
             await().atMost(10, SECONDS).until(() -> worker.active() == 0);
             assertThat(worker.limit()).isEqualTo(3);
             worker.healthy(false);
             assertThat(worker.limit()).isEqualTo(2);
         }
-        assertThat(observer.active).isZero();
-        assertThat(observer.outcomes)
+        assertThat(job.active).isZero();
+        assertThat(job.outcomes)
                 .containsExactlyInAnyOrder(
                         "parallel.a:succeeded", "parallel.b:succeeded", "parallel.c:succeeded");
     }
 
-    @Test
-    void anActionCanRequestShutdownWithoutWaitingForItself() throws Exception {
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void shutdownKeepsRenewingOnlyTheAdmittedAction(boolean fromAction) throws Exception {
         var owner = new CompletableFuture<Worker>();
-        var returned = new CountDownLatch(1);
-        var workflow =
-                Workflow.builder("stop", 1)
-                        .step(
-                                Step.named(
-                                        "first",
-                                        context -> {
-                                            owner.join().close();
-                                            returned.countDown();
-                                            return StepResult.complete("done");
-                                        }))
-                        .step(
-                                Step.named("next", context -> StepResult.complete("next"))
-                                        .after("first"))
-                        .build();
-        var engine = new Durque(dataSource, List.of(workflow));
-        var id = engine.submit(new Submission("stop", "stop", 1, "request", ""));
-        var worker = engine.start(config("stop", 1, 1));
+        var gate = new Gate(1);
+        Action first =
+                ctx -> {
+                    if (fromAction) {
+                        owner.join().close();
+                    }
+                    gate.run(ctx);
+                    return StepResult.complete("done");
+                };
+        var name = fromAction ? "stop" : "drain";
+        var next = Step.named("next", ctx -> StepResult.complete("next")).after("first");
+        var job = new Job(dataSource, name, Step.named("first", first), next);
+        var config = single(name, 900, 100);
+        var worker = job.start(config);
         owner.complete(worker);
-        assertThat(returned.await(10, SECONDS)).isTrue();
-        worker.close();
-        var steps = engine.find(id).orElseThrow().steps();
-        assertThat(steps.get("first").output()).isEqualTo("done");
-        assertThat(steps.get("next").status()).isEqualTo(StepStatus.READY);
-    }
-
-    @Test
-    void renewsThroughoutGracefulShutdownWithoutClaimingTheNextStep() throws Exception {
-        var action = new GatedAction(1);
-        var workflow =
-                Workflow.builder("drain", 1)
-                        .step(Step.named("long", action))
-                        .step(
-                                Step.named("next", context -> StepResult.complete("next"))
-                                        .after("long"))
-                        .build();
-        var engine = new Durque(dataSource, List.of(workflow));
-        var id = engine.submit(new Submission("drain", "drain", 1, "request", ""));
-        var lease = Duration.ofMillis(900);
-        var worker =
-                engine.start(
-                        new WorkerConfig(
-                                "drain",
-                                1,
-                                1,
-                                lease,
-                                Duration.ofMillis(100),
-                                Duration.ofSeconds(5)));
-        try {
-            assertThat(action.entered.await(10, SECONDS)).isTrue();
-            var firstExpiry = engine.nextDeadline().orElseThrow();
-            var renewed =
-                    CompletableFuture.runAsync(
-                            () -> {
-                                try {
-                                    // Waiting for a new DB deadline proves renewal beyond the
-                                    // original lease without sleeping.
-                                    await().atMost(10, SECONDS)
-                                            .until(() ->
-                                                    engine.nextDeadline()
-                                                            .filter(deadline ->
-                                                                    deadline.isAfter(
-                                                                            firstExpiry.plus(
-                                                                                    lease)))
-                                                            .isPresent());
-                                    assertThat(engine.reconcile(1)).isZero();
-                                } finally {
-                                    action.release.countDown();
-                                }
-                            },
-                            Thread::startVirtualThread);
-            worker.close();
-            renewed.get(10, SECONDS);
-            assertThat(worker.active()).isZero();
-            var steps = engine.find(id).orElseThrow().steps();
-            assertThat(steps.get("long").status()).isEqualTo(StepStatus.SUCCEEDED);
-            assertThat(steps.get("long").attempt()).isOne();
-            assertThat(steps.get("next").status()).isEqualTo(StepStatus.READY);
-        } finally {
-            action.release.countDown();
-            worker.close();
-        }
-    }
-
-    @Test
-    void durableDeadlinesWakeDelayedActionsAndRetryBothHandlerAndEffectFailuresBeforeTheNextPoll() {
-        var workflow =
-                Workflow.builder("delayed", 1)
-                        .step(
-                                Step.named(
-                                                "send",
-                                                context -> {
-                                                    if (context.attempt() == 1) {
-                                                        throw new IOException(
-                                                                "temporary upstream failure");
-                                                    }
-                                                    if (context.attempt() == 2) {
-                                                        return StepResult.complete("rejected")
-                                                                .withEffect(connection -> {
-                                                                    try (var statement =
-                                                                            connection
-                                                                                    .createStatement()) {
-                                                                        statement.execute(
-                                                                                "SELECT 1 / 0");
-                                                                    }
-                                                                });
-                                                    }
-                                                    return StepResult.complete("delivered");
-                                                })
-                                        .delay(Duration.ofMillis(300))
-                                        .retry(3, Duration.ofMillis(200)))
-                        .build();
-        var engine = new Durque(dataSource, List.of(workflow));
-        var id = engine.submit(new Submission("delayed", "delayed", 1, "request", ""));
-        var due = engine.find(id).orElseThrow().steps().get("send").dueAt();
-        var observer = new Signals();
-        var config =
-                new WorkerConfig(
-                        "delayed",
-                        1,
-                        1,
-                        Duration.ofSeconds(5),
-                        Duration.ofSeconds(30),
-                        Duration.ofSeconds(1));
-        try (Worker _ = engine.start(config, observer)) {
+        CompletableFuture<Void> closing = null;
+        try (gate) {
+            expect(gate.entered);
+            var beyond = job.engine.nextDeadline().orElseThrow().plus(config.lease());
+            closing = CompletableFuture.runAsync(worker::close, Thread::startVirtualThread);
             await().atMost(10, SECONDS)
-                    .until(() -> engine.find(id).orElseThrow().status() == RunStatus.SUCCEEDED);
+                    .until(() -> job.engine.nextDeadline().orElseThrow().isAfter(beyond));
+            assertThat(job.engine.reconcile(1)).isZero();
+        } finally {
+            if (closing == null) {
+                closing = CompletableFuture.runAsync(worker::close, Thread::startVirtualThread);
+            }
+            closing.get(10, SECONDS);
         }
-        assertThat(engine.history(id).get(1).at()).isAfterOrEqualTo(due);
-        assertThat(engine.find(id).orElseThrow().steps().get("send").output())
-                .isEqualTo("delivered");
-        assertThat(observer.outcomes)
+        assertThat(worker.active()).isZero();
+        var step = job.step("first");
+        assertThat(step.status()).isEqualTo(StepStatus.SUCCEEDED);
+        assertThat(step.attempt()).isOne();
+        assertThat(step.output()).isEqualTo("done");
+        assertThat(job.step("next").status()).isEqualTo(StepStatus.READY);
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void delaysAndBothKindsOfRetryRespectEveryDurableTimerBeforeTheNextPoll(boolean effectFirst) {
+        Action send =
+                ctx -> {
+                    if (ctx.attempt() == 3) {
+                        return StepResult.complete("delivered");
+                    }
+                    if ((ctx.attempt() == 1) != effectFirst) {
+                        throw new IOException("temporary upstream failure");
+                    }
+                    return StepResult.complete("rejected")
+                            .withEffect(c -> {
+                                try (var sql = c.createStatement()) {
+                                    sql.execute("SELECT 1 / 0");
+                                }
+                            });
+                };
+        var step =
+                Step.named("send", send)
+                        .delay(Duration.ofMillis(300))
+                        .retry(3, Duration.ofMillis(200));
+        var name = effectFirst ? "effectFirst" : "delayed";
+        var job = new Job(dataSource, name, step);
+        try (var _ = job.start(single(name, 5000, 30_000))) {
+            assertThat(job.terminal(10).status()).isEqualTo(RunStatus.SUCCEEDED);
+        }
+        var claims = job.engine.history(job.id).stream().filter(e -> e.event().equals("CLAIMED"));
+        assertThat(claims)
+                .hasSize(3)
+                .allSatisfy(event -> {
+                    var before = job.engine.at(job.id, event.revision() - 1);
+                    assertThat(event.at()).isAfterOrEqualTo(before.steps().get("send").dueAt());
+                });
+        assertThat(job.step("send").output()).isEqualTo("delivered");
+        assertThat(job.outcomes)
                 .containsExactly(
-                        "delayed.send:failed", "delayed.send:failed", "delayed.send:succeeded");
+                        name + ".send:failed", name + ".send:failed", name + ".send:succeeded");
     }
 
     @Test
     void revokedActionIsInterruptedAndReportedLostRatherThanFailed() throws Exception {
-        var action = new GatedAction(1);
-        var workflow =
-                Workflow.builder("revoked", 1)
-                        .step(Step.named("slow", action).speculateAfter(Duration.ofMillis(100)))
-                        .build();
-        var engine = new Durque(dataSource, List.of(workflow));
-        var id = engine.submit(new Submission("revoked", "revoked", 1, "request", ""));
-        var observer = new Signals();
-        try (Worker _ = engine.start(config("primary", 1, 1), observer)) {
-            try {
-                assertThat(action.entered.await(10, SECONDS)).isTrue();
-                var hedge =
-                        await().atMost(10, SECONDS)
-                                .until(
-                                        () -> engine.claim("hedge", Duration.ofSeconds(10)),
-                                        Optional::isPresent)
-                                .orElseThrow();
-                assertThat(hedge.speculative()).isTrue();
-                assertThat(engine.complete(hedge, StepResult.complete("winner"))).isTrue();
-                assertThat(action.interrupted.await(10, SECONDS)).isTrue();
-            } finally {
-                action.release.countDown();
-            }
+        var gate = new Gate(1);
+        var step = Step.named("slow", gate).speculateAfter(Duration.ofMillis(100));
+        var job = new Job(dataSource, "revoked", step);
+        try (var _ = job.start(single("primary", 3000, 50));
+                gate) {
+            expect(gate.entered);
+            var hedge =
+                    await().atMost(10, SECONDS)
+                            .until(
+                                    () -> job.engine.claim("hedge", Duration.ofSeconds(10)),
+                                    Optional::isPresent)
+                            .orElseThrow();
+            assertThat(hedge.speculative()).isTrue();
+            assertThat(job.engine.complete(hedge, StepResult.complete("winner"))).isTrue();
+            expect(gate.interrupted);
         }
-        assertThat(observer.outcomes).containsExactly("revoked.slow:lost");
-        assertThat(engine.find(id).orElseThrow().steps().get("slow").output()).isEqualTo("winner");
+        assertThat(job.outcomes).containsExactly("revoked.slow:lost");
+        assertThat(job.step("slow").output()).isEqualTo("winner");
     }
 
     @Test
     void recoversFromAStoreOutageWithoutRestartingTheWorker() throws Exception {
-        var action = new GatedAction(1);
-        var workflow =
-                Workflow.builder("partition", 1)
-                        .step(
-                                Step.named(
-                                                "send",
-                                                context ->
-                                                        context.attempt() == 1
-                                                                ? action.run(context)
-                                                                : StepResult.complete(
-                                                                        "sent on "
-                                                                                + context
-                                                                                        .attempt()))
-                                        .retry(2, Duration.ZERO))
-                        .build();
+        var gate = new Gate(1);
+        Action send =
+                ctx ->
+                        ctx.attempt() == 1
+                                ? gate.run(ctx)
+                                : StepResult.complete("sent on " + ctx.attempt());
         try (var proxy = new ChaosProxy(jdbcUrl)) {
             var source = new PGSimpleDataSource();
             source.setURL(proxy.jdbcUrl());
             source.setUser(username);
             source.setPassword(password);
-            var engine = new Durque(source, List.of(workflow));
-            var id = engine.submit(new Submission("partition", "partition", 1, "request", ""));
-            var observer = new Signals();
+            var job =
+                    new Job(source, "partition", Step.named("send", send).retry(2, Duration.ZERO));
             proxy.partition();
-            var config =
-                    new WorkerConfig(
-                            "partition",
-                            1,
-                            1,
-                            Duration.ofMillis(1500),
-                            Duration.ofMillis(100),
-                            Duration.ofSeconds(1));
-            try (Worker _ = engine.start(config, observer)) {
-                try {
-                    assertThat(observer.unavailable.await(10, SECONDS)).isTrue();
+            try (var _ = job.start(single("partition", 1500, 100))) {
+                try (gate) {
+                    expect(job.unavailable);
                     proxy.heal();
-                    assertThat(action.entered.await(10, SECONDS)).isTrue();
+                    expect(gate.entered);
                     proxy.partition();
-                    assertThat(action.interrupted.await(10, SECONDS)).isTrue();
+                    expect(gate.interrupted);
                 } finally {
                     proxy.heal();
-                    action.release.countDown();
                 }
-                await().atMost(10, SECONDS)
-                        .until(() -> engine.find(id).orElseThrow().status() == RunStatus.SUCCEEDED);
+                assertThat(job.terminal(10).status()).isEqualTo(RunStatus.SUCCEEDED);
             }
-            assertThat(observer.outcomes)
+            assertThat(job.outcomes)
                     .containsExactly("partition.send:lost", "partition.send:succeeded");
-            assertThat(engine.find(id).orElseThrow().steps().get("send").output())
-                    .isEqualTo("sent on 2");
+            assertThat(job.step("send").output()).isEqualTo("sent on 2");
         }
     }
 
     @Test
     void commitErrorsDoNotCauseAnUnfoundedFailureTransition() throws Exception {
-        var workflow =
-                Workflow.builder("commit", 1)
-                        .step(
-                                Step.named(
-                                                "write",
-                                                context ->
-                                                        StepResult.complete("ok")
-                                                                .withEffect(connection -> {
-                                                                    // Both statements succeed.
-                                                                    // PostgreSQL discovers the
-                                                                    // violation only during COMMIT.
-                                                                    try (var statement =
-                                                                            connection
-                                                                                    .createStatement()) {
-                                                                        statement.execute(
-                                                                                "CREATE TEMP TABLE pending (id int UNIQUE DEFERRABLE INITIALLY DEFERRED) ON COMMIT DROP");
-                                                                        statement.execute(
-                                                                                "INSERT INTO pending VALUES (1), (1)");
-                                                                    }
-                                                                }))
-                                        .retry(1, Duration.ZERO))
-                        .build();
-        var engine = new Durque(dataSource, List.of(workflow));
-        var id = engine.submit(new Submission("commit", "commit", 1, "request", ""));
-        var observer = new Signals();
-        try (Worker _ = engine.start(WorkerConfig.defaults("commit"), observer)) {
-            assertThat(observer.unavailable.await(10, SECONDS)).isTrue();
+        Action write =
+                ctx ->
+                        StepResult.complete("ok")
+                                .withEffect(c -> {
+                                    // Both statements succeed; only COMMIT discovers the violation.
+                                    try (var sql = c.createStatement()) {
+                                        sql.execute(
+                                                "CREATE TEMP TABLE pending (id int UNIQUE DEFERRABLE INITIALLY DEFERRED) ON COMMIT DROP");
+                                        sql.execute("INSERT INTO pending VALUES (1), (1)");
+                                    }
+                                });
+        var job = new Job(dataSource, "commit", Step.named("write", write).retry(1, Duration.ZERO));
+        try (var _ = job.start(WorkerConfig.defaults("commit"))) {
+            expect(job.unavailable);
         }
-        assertThat(observer.outcomes).containsExactly("commit.write:lost");
-        // Reconciliation, not a second transaction from the worker, owns the uncertain lease.
-        assertThat(engine.find(id).orElseThrow().steps().get("write").status())
-                .isEqualTo(StepStatus.RUNNING);
+        assertThat(job.outcomes).containsExactly("commit.write:lost");
+        // Only reconciliation may resolve the uncertain lease.
+        assertThat(job.step("write").status()).isEqualTo(StepStatus.RUNNING);
     }
 }
