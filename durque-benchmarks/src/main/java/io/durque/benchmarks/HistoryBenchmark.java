@@ -20,6 +20,40 @@ import java.util.function.Supplier;
 
 /** Single-reader latency for one active step with a deep checkpoint history on fresh PostgreSQL. */
 public final class HistoryBenchmark {
+    public static void main(String[] args) throws SQLException {
+        int revisions = args.length == 0 ? 50_000 : Integer.parseInt(args[0]);
+        if (args.length > 1 || revisions < 4) {
+            throw new IllegalArgumentException("Expected a revision count of at least 4");
+        }
+        var config = new HikariConfig();
+        config.setJdbcUrl(System.getenv("DURQUE_TEST_URL"));
+        config.setUsername(System.getenv("DURQUE_TEST_USER"));
+        config.setPassword(System.getenv("DURQUE_TEST_PASSWORD"));
+        config.setMaximumPoolSize(2);
+        var workflow =
+                Workflow.builder("history", 1)
+                        .step(Step.named("scan", context -> StepResult.complete(context.input())))
+                        .build();
+        try (var db = new HikariDataSource(config)) {
+            var engine = new Durque(db, List.of(workflow));
+            var id = engine.submit(new Submission("tenant", "history", 1, "scan", "input"));
+            var lease = engine.claim("reader", Duration.ofMinutes(5)).orElseThrow();
+            engine.checkpoint(lease, "3", SqlEffect.NONE);
+            populate(db, id, revisions);
+
+            var first = engine.at(id, 1);
+            var step = first.steps().get("scan");
+            if (first.revision() != 1
+                    || step.status() != StepStatus.READY
+                    || step.checkpoint() != null) {
+                throw new IllegalStateException("Incorrect submission snapshot");
+            }
+            check(engine.at(id, 3), 3);
+            check(engine.at(id, revisions), revisions);
+            measure("find", revisions, () -> engine.find(id).orElseThrow());
+            measure("at", revisions - 1, () -> engine.at(id, revisions - 1));
+        }
+    }
 
     // Append the remaining checkpoints and publish the matching live state in one committed
     // statement.
