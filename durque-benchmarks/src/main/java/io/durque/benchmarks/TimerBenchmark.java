@@ -61,6 +61,11 @@ public class TimerBenchmark {
         }
     }
 
+    @Benchmark
+    public List<Integer> expire(Cohort cohort) {
+        return cohort.wheel.advance(END);
+    }
+
     @State(Scope.Thread)
     public static class Sparse {
         static final int JUMPS = 1024;
