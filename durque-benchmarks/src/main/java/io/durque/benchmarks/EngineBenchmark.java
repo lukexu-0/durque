@@ -25,4 +25,15 @@ public final class EngineBenchmark implements WorkerObserver {
         window = idle ? 1 : 16;
         slots = new Semaphore(window);
     }
+
+    @Override
+    public void attempt(
+            String workflow,
+            String step,
+            boolean speculative,
+            boolean compensating,
+            Duration elapsed,
+            String outcome) {
+        slots.release();
+    }
 }
