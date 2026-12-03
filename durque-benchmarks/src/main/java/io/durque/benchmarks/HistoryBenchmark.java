@@ -1,0 +1,56 @@
+package io.durque.benchmarks;
+
+import com.zaxxer.hikari.HikariConfig;
+import com.zaxxer.hikari.HikariDataSource;
+import io.durque.RunView;
+import io.durque.SqlEffect;
+import io.durque.Step;
+import io.durque.StepResult;
+import io.durque.StepStatus;
+import io.durque.Submission;
+import io.durque.Workflow;
+import io.durque.postgres.Durque;
+import java.sql.SQLException;
+import java.time.Duration;
+import java.util.Arrays;
+import java.util.List;
+import java.util.Locale;
+import java.util.UUID;
+import java.util.function.Supplier;
+
+/** Single-reader latency for one active step with a deep checkpoint history on fresh PostgreSQL. */
+public final class HistoryBenchmark {
+
+    // Append the remaining checkpoints and publish the matching live state in one committed
+    // statement.
+    private static void populate(HikariDataSource db, UUID id, int revisions) throws SQLException {
+        try (var connection = db.getConnection();
+                var insert =
+                        connection.prepareStatement(
+                                """
+                                WITH headers AS (
+                                    INSERT INTO durque.history (run_id, revision, at, status, event, step)
+                                    SELECT ?, n, clock_timestamp(), 'RUNNING', 'CHECKPOINT', 'scan'
+                                    FROM generate_series(4, ?) n RETURNING run_id, revision, at, step
+                                ), deltas AS (
+                                    INSERT INTO durque.step_history (run_id, name, revision, status, attempt, checkpoint)
+                                    SELECT run_id, step, revision, 'RUNNING', 1, revision::text FROM headers
+                                    RETURNING run_id, name, revision, checkpoint
+                                ), receipts AS (
+                                    INSERT INTO durque.checkpoints (run_id, step, compensating, token_hash, revision)
+                                    SELECT run_id, name, false, sha256(convert_to(checkpoint, 'UTF8')), revision FROM deltas
+                                ), latest AS (
+                                    UPDATE durque.runs r SET revision = h.revision, updated_at = h.at
+                                    FROM headers h WHERE r.id = h.run_id AND h.revision = ? RETURNING r.id, r.revision
+                                )
+                                UPDATE durque.steps s SET checkpoint = l.revision::text FROM latest l WHERE s.run_id = l.id
+                                """);
+                var stats = connection.createStatement()) {
+            insert.setObject(1, id);
+            insert.setInt(2, revisions);
+            insert.setInt(3, revisions);
+            insert.executeUpdate();
+            stats.execute("ANALYZE durque.runs, durque.steps, durque.history, durque.step_history");
+        }
+    }
+}
