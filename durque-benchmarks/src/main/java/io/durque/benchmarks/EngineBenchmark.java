@@ -37,6 +37,22 @@ public final class EngineBenchmark implements WorkerObserver {
         slots.release();
     }
 
+    private double run(Durque engine, String phase, int count) throws InterruptedException {
+        long start = System.nanoTime();
+        for (int i = 0; i < count; i++) {
+            acquire(1);
+            if (window == 1) {
+                // Give the worker an empty queue between arrivals. The gap is outside the
+                // measured PostgreSQL run lifetime but included in wall-clock arrival rate.
+                Thread.sleep(25);
+            }
+            engine.submit(new Submission("tenant" + i % 8, "measure", 1, phase + i, phase));
+        }
+        acquire(window);
+        slots.release(window);
+        return (System.nanoTime() - start) / 1e9;
+    }
+
     private void acquire(int count) throws InterruptedException {
         if (!slots.tryAcquire(count, 10, TimeUnit.SECONDS)) {
             throw new IllegalStateException("Workers did not drain the measurement window");
