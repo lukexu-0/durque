@@ -53,4 +53,11 @@ public final class HistoryBenchmark {
             stats.execute("ANALYZE durque.runs, durque.steps, durque.history, durque.step_history");
         }
     }
+
+    private static void check(RunView view, int revision) {
+        if (view.revision() != revision
+                || !Integer.toString(revision).equals(view.steps().get("scan").checkpoint())) {
+            throw new IllegalStateException("Incorrect checkpoint at revision " + revision);
+        }
+    }
 }
