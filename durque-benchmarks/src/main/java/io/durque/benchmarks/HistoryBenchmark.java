@@ -60,4 +60,27 @@ public final class HistoryBenchmark {
             throw new IllegalStateException("Incorrect checkpoint at revision " + revision);
         }
     }
+
+    private static void measure(String operation, int revision, Supplier<RunView> read) {
+        for (int i = 0; i < 10; i++) {
+            check(read.get(), revision);
+        }
+        var nanos = new long[20];
+        for (int i = 0; i < nanos.length; i++) {
+            long start = System.nanoTime();
+            var result = read.get();
+            nanos[i] = System.nanoTime() - start;
+            check(result, revision);
+        }
+        Arrays.sort(nanos);
+        // Nearest ranks: p99 is the maximum of these 20 observations.
+        System.out.printf(
+                Locale.ROOT,
+                "op=%s revision=%d samples=%d p50_us=%.3f p99_us=%.3f%n",
+                operation,
+                revision,
+                nanos.length,
+                nanos[9] / 1e3,
+                nanos[19] / 1e3);
+    }
 }
