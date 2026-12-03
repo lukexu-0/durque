@@ -41,6 +41,16 @@ public class TimerBenchmark {
         Integer[] keys;
         private Instant[] deadlines;
         TimingWheel<Integer> wheel;
+
+        @Setup
+        public void prepare() {
+            keys = new Integer[timers];
+            deadlines = new Instant[timers];
+            for (int i = 0; i < timers; i++) {
+                keys[i] = i;
+                deadlines[i] = BOUNDARY.plusNanos(tied ? 1 : i + 1);
+            }
+        }
     }
 
     @State(Scope.Thread)
