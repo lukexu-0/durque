@@ -82,5 +82,12 @@ public class TimerBenchmark {
         static final int JUMPS = 1024;
         private final Instant[] times = new Instant[JUMPS];
         private TimingWheel<Integer> wheel;
+
+        @Setup
+        public void prepare() {
+            for (int i = 0; i < JUMPS; i++) {
+                times[i] = Instant.EPOCH.plusSeconds(3600L * (i + 1));
+            }
+        }
     }
 }
