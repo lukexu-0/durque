@@ -66,6 +66,17 @@ public class TimerBenchmark {
         return cohort.wheel.advance(END);
     }
 
+    @Benchmark
+    public int cancel(Promoted cohort) {
+        int removed = 0;
+        for (Integer key : cohort.keys) {
+            if (cohort.wheel.cancel(key)) {
+                removed++;
+            }
+        }
+        return removed;
+    }
+
     @State(Scope.Thread)
     public static class Sparse {
         static final int JUMPS = 1024;
