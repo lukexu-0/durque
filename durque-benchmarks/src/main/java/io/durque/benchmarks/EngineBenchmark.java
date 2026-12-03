@@ -26,6 +26,34 @@ public final class EngineBenchmark implements WorkerObserver {
         slots = new Semaphore(window);
     }
 
+    public static void main(String[] args) throws Exception {
+        boolean idle = args.length > 0 && "idle".equals(args[0]);
+        int index = idle ? 1 : 0;
+        int samples = args.length == index ? (idle ? 20 : 500) : Integer.parseInt(args[index]);
+        if (samples < 1 || args.length > index + 1) {
+            throw new IllegalArgumentException("Expected [idle] [positive number of runs]");
+        }
+        var config = new HikariConfig();
+        config.setJdbcUrl(System.getenv("DURQUE_TEST_URL"));
+        config.setUsername(System.getenv("DURQUE_TEST_USER"));
+        config.setPassword(System.getenv("DURQUE_TEST_PASSWORD"));
+        config.setMaximumPoolSize(20);
+        var workflow =
+                Workflow.builder("measure", 1)
+                        .step(Step.named("echo", context -> StepResult.complete(context.input())))
+                        .build();
+        try (var db = new HikariDataSource(config)) {
+            var engine = new Durque(db, List.of(workflow));
+            var benchmark = new EngineBenchmark(idle);
+            try (var _ = engine.start(WorkerConfig.defaults("left"), benchmark);
+                    var _ = idle ? null : engine.start(WorkerConfig.defaults("right"), benchmark)) {
+                benchmark.run(engine, "warm", idle ? 10 : 200);
+                double seconds = benchmark.run(engine, "sample", samples);
+                report(db, samples, seconds);
+            }
+        }
+    }
+
     @Override
     public void attempt(
             String workflow,
