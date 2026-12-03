@@ -54,6 +54,14 @@ public class TimerBenchmark {
     }
 
     @State(Scope.Thread)
+    public static class Promoted extends Cohort {
+        @Setup(Level.Invocation)
+        public void promote() {
+            wheel.advance(BOUNDARY);
+        }
+    }
+
+    @State(Scope.Thread)
     public static class Sparse {
         static final int JUMPS = 1024;
         private final Instant[] times = new Instant[JUMPS];
