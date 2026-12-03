@@ -36,4 +36,10 @@ public final class EngineBenchmark implements WorkerObserver {
             String outcome) {
         slots.release();
     }
+
+    private void acquire(int count) throws InterruptedException {
+        if (!slots.tryAcquire(count, 10, TimeUnit.SECONDS)) {
+            throw new IllegalStateException("Workers did not drain the measurement window");
+        }
+    }
 }
