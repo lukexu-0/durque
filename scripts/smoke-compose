@@ -1,0 +1,29 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+fail() { echo "$*" >&2; exit 1; }
+[[ -s durque-server/target/durque-server.jar ]] || fail 'Run scripts/verify first.'
+for tool in docker curl jq; do
+    command -v "$tool" >/dev/null || fail "Missing $tool"
+done
+docker compose version
+
+# Force delivery across JVMs, without touching the demo's project, port or volume.
+project="durque-smoke-$$-$RANDOM"
+unset COMPOSE_PROFILES
+compose() {
+    docker compose --env-file /dev/null -p "$project" -f compose.yaml -f - "$@" <<'YAML'
+services:
+  api:
+    build: &jar
+      context: ./durque-server/target
+      dockerfile: ../../Dockerfile
+      target: verified
+    ports: !override ["127.0.0.1::8080"]
+    environment:
+      DURQUE_WORKER_ENABLED: "false"
+  worker:
+    build: *jar
+YAML
+}
