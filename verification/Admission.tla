@@ -4,7 +4,7 @@ EXTENDS Integers, FiniteSets
 \* One tenant, fixed quota. Initially full: tasks 1..quota expire at tick 1.
 \* Dispatchers 3 and 4 each serve a different ready task, not the incumbents'
 \* catalog. Each task has one attempt. Time is monotone; leases last two ticks.
-CONSTANT LockRenewals
+CONSTANTS LockRenewals, RefreshQuota
 Tasks == 1..4
 Jobs == 3..4
 Ready == -1
@@ -73,7 +73,7 @@ TryTurn(j) ==
 \* count, even for catalogs this dispatcher cannot service or reconcile.
 Refresh ==
     /\ turn \in Jobs /\ fresh = Unread
-    /\ fresh' = Used
+    /\ fresh' = IF RefreshQuota THEN Used ELSE first[turn]
     /\ UNCHANGED <<quota, now, due, pulse, first, turn, pending>>
 
 Start ==
