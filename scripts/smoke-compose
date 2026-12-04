@@ -27,3 +27,32 @@ services:
     build: *jar
 YAML
 }
+cleanup() {
+    if (( $1 != 0 )); then compose logs --tail 80 >&2 || true; fi
+    compose down --volumes --rmi local --timeout 10
+}
+trap 'cleanup "$?"' EXIT
+trap 'exit 1' HUP INT TERM
+compose up --build --wait --wait-timeout 120 api worker
+
+http() { curl --noproxy '*' -fsS --max-time 5 "$@"; }
+address=$(compose port api 8080)
+runs="http://$address/api/v1/runs"
+id=$(http "$runs" --json '{"tenant":"store","workflow":"order","version":1,"key":"smoke","input":"parcel"}' | jq -er .id)
+deadline=$((SECONDS + 30))
+while :; do
+    status=$(http "$runs/$id" | jq -er .status)
+    [[ $status == SUCCEEDED ]] && break
+    [[ $status == RUNNING && $SECONDS -lt $deadline ]] || fail "Order $id: $status"
+    sleep 0.2
+done
+
+# Exclude the local health check when counting application clients.
+sql() { compose exec -T postgres psql -XAt -v ON_ERROR_STOP=1 -U durque -d durque -c "$1"; }
+clients=$(sql "SELECT count(DISTINCT client_addr) FROM pg_stat_activity JOIN pg_roles ON oid = usesysid
+    WHERE datname = current_database() AND rolname = current_user AND client_addr <> '127.0.0.1'
+      AND NOT (rolsuper OR rolcreatedb OR rolcreaterole)")
+[[ $clients == 2 ]] || fail "Expected two restricted database clients, found $clients"
+effect=$(sql 'SELECT run_id, order_id, state FROM order_demo.reservations')
+[[ $effect == "$id|parcel|SHIPPED" ]] || fail "Unexpected order effect: $effect"
+echo "Compose delivered $id and committed the shipment."
