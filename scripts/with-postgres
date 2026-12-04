@@ -2,6 +2,7 @@
 """Run a command against a private, disposable PostgreSQL cluster."""
 
 import os
+import re
 import secrets
 import shutil
 import signal
@@ -33,7 +34,7 @@ def run_command(command, env):
 
 def main(command):
     if not command:
-        sys.exit("Usage: scripts/with-postgres COMMAND [ARG ...]")
+        sys.exit("Usage: scripts/with-postgres --check | COMMAND [ARG ...]")
     if os.geteuid() == 0:
         sys.exit("PostgreSQL must run as a non-root user.")
     if not shutil.which("pg_config"):
@@ -42,6 +43,11 @@ def main(command):
     for program in ("initdb", "pg_ctl", "postgres", "psql"):
         if not os.access(bindir / program, os.X_OK):
             sys.exit(f"Missing {bindir / program}; select a PostgreSQL 18+ server installation.")
+    version = subprocess.check_output([bindir / "postgres", "--version"], text=True)
+    if int(re.search(r"\d+", version)[0]) < 18:
+        sys.exit(f"PostgreSQL 18+ required; check pg_config on PATH (selected {bindir}).")
+    if command == ["--check"]:
+        return 0
 
     signals = (signal.SIGHUP, signal.SIGINT, signal.SIGTERM)
     for sig in signals:
@@ -60,8 +66,6 @@ def main(command):
             stdout=subprocess.DEVNULL, check=True,
         )
         pwfile.unlink()
-        if int((data / "PG_VERSION").read_text()) < 18:
-            sys.exit(f"PostgreSQL 18+ required; check pg_config on PATH (selected {bindir}).")
 
         with socket.socket() as probe:
             probe.bind(("127.0.0.1", 0))
