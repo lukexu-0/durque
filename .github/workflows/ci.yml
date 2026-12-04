@@ -32,8 +32,28 @@ jobs:
           echo "$RUNNER_TEMP" >> "$GITHUB_PATH"
       - run: scripts/lint
 
+  formal:
+    name: Lean proofs, TLC models and counterexamples
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '27'
+      - run: scripts/prove
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: tlc-counterexamples
+          path: .durque/counterexamples/*.log
+          if-no-files-found: error
+          include-hidden-files: true
+
   verify:
-    name: Java 27, Testcontainers and packaged API
+    name: Java 27, PostgreSQL 18 and packaged API
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
@@ -45,5 +65,23 @@ jobs:
           distribution: temurin
           java-version: '27'
           cache: maven
+      - name: Install PostgreSQL 18 server and client tools
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends postgresql-18
+          echo /usr/lib/postgresql/18/bin >> "$GITHUB_PATH"
       - name: Verify reactor and exercise the packaged server on native PostgreSQL
-        run: PATH="/usr/lib/postgresql/18/bin:$PATH" scripts/verify
+        run: scripts/verify
+      - name: Exercise the verified JAR in Compose
+        run: scripts/smoke-compose
+      - name: Checksum the verified server
+        working-directory: durque-server/target
+        run: sha256sum durque-server.jar > durque-server.jar.sha256
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: durque-server
+          if-no-files-found: error
+          compression-level: 0
+          path: |
+            durque-server/target/durque-server.jar
+            durque-server/target/durque-server.jar.sha256
