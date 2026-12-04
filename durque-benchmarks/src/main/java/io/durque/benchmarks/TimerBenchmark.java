@@ -97,6 +97,12 @@ public class TimerBenchmark {
                 times[i] = Instant.EPOCH.plusSeconds(3600L * (i + 1));
             }
         }
+
+        @Setup(Level.Invocation)
+        public void schedule() {
+            wheel = new TimingWheel<>(TICK, Instant.EPOCH);
+            wheel.schedule(1, Instant.MAX);
+        }
     }
 
     @Benchmark
