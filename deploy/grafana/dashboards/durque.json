@@ -26,7 +26,7 @@
     },
     {
       "id": 2,
-      "title": "Attempts by outcome · since worker start",
+      "title": "Attempts by outcome",
       "description": "Includes speculative and compensation attempts. Counters reset when their JVM restarts.",
       "type": "stat",
       "gridPos": {"x": 6, "y": 0, "w": 12, "h": 5},
@@ -38,7 +38,8 @@
     },
     {
       "id": 3,
-      "title": "Unavailability events · since worker start",
+      "title": "Store errors",
+      "description": "Unavailability events since each worker was started.",
       "type": "stat",
       "gridPos": {"x": 18, "y": 0, "w": 6, "h": 5},
       "datasource": {"type": "prometheus", "uid": "prometheus"},
