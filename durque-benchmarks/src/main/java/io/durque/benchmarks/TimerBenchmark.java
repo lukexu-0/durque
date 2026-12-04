@@ -51,6 +51,14 @@ public class TimerBenchmark {
                 deadlines[i] = BOUNDARY.plusNanos(tied ? 1 : i + 1);
             }
         }
+
+        @Setup(Level.Invocation)
+        public void schedule() {
+            wheel = new TimingWheel<>(TICK, Instant.EPOCH);
+            for (int i = 0; i < timers; i++) {
+                wheel.schedule(keys[i], deadlines[i]);
+            }
+        }
     }
 
     @State(Scope.Thread)
