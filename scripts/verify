@@ -2,6 +2,9 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
+: "${JAVA_HOME:?Set JAVA_HOME to JDK 27.}"
+scripts/with-postgres --check
+
 # Integration tests use Testcontainers unless DURQUE_TEST_URL is set.
 ./mvnw -B verify
 # Never run the packaged application against a caller-supplied database.
