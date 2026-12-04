@@ -90,4 +90,15 @@ public class TimerBenchmark {
             }
         }
     }
+
+    @Benchmark
+    @OperationsPerInvocation(Sparse.JUMPS)
+    @OutputTimeUnit(TimeUnit.NANOSECONDS)
+    public int sparseJump(Sparse sparse) {
+        int fired = 0;
+        for (Instant now : sparse.times) {
+            fired += sparse.wheel.advance(now).size();
+        }
+        return fired;
+    }
 }
