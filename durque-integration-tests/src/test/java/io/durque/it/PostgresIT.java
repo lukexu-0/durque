@@ -25,7 +25,7 @@ abstract class PostgresIT {
             ADMIN_USER = System.getenv().getOrDefault("DURQUE_TEST_USER", "postgres");
             ADMIN_PASSWORD = System.getenv().getOrDefault("DURQUE_TEST_PASSWORD", "");
         } else {
-            var postgres = new PostgreSQLContainer("postgres:18-alpine");
+            var postgres = new PostgreSQLContainer("postgres:18.7-alpine3.25");
             postgres.start();
             Runtime.getRuntime().addShutdownHook(new Thread(postgres::stop));
             ADMIN_URL = postgres.getJdbcUrl();
