@@ -3,12 +3,18 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 case "${1:-}" in
-    jmh)
+    jmh|engine|history)
+        mode=$1
         shift
         ./mvnw -B -ntp -pl durque-benchmarks -am -Pjmh -DskipTests package
         target=durque-benchmarks/target
-        exec "${JAVA_HOME:+$JAVA_HOME/bin/}java" -cp "$target/classes:$(<"$target/jmh.classpath")" \
-            org.openjdk.jmh.Main -foe true "$@"
+        java=("${JAVA_HOME:+$JAVA_HOME/bin/}java" -cp "$target/classes:$(<"$target/jmh.classpath")")
+        if [[ $mode == engine || $mode == history ]]; then
+            main=EngineBenchmark
+            if [[ $mode == history ]]; then main=HistoryBenchmark; fi
+            exec scripts/with-postgres "${java[@]}" "io.durque.benchmarks.$main" "$@"
+        fi
+        exec "${java[@]}" org.openjdk.jmh.Main -foe true "$@"
         ;;
     gatling)
         if (( $# == 1 )); then
@@ -18,8 +24,11 @@ case "${1:-}" in
 esac
 
 cat >&2 <<'USAGE'
-Usage: scripts/benchmark jmh [JMH options] | gatling
-  scripts/benchmark jmh -p width=8 -f 1 -wi 1 -w 100ms -i 1 -r 100ms
+Usage: scripts/benchmark engine [idle] [runs] | history [revisions] | jmh [JMH options] | gatling
+  scripts/benchmark history 50000
+  scripts/benchmark engine 500  # two workers, eight tenants, disposable PostgreSQL
+  scripts/benchmark engine idle 20  # single worker, 25 ms between a commit and the next submission
+  scripts/benchmark jmh PlannerBenchmark -p width=8 -f 1 -wi 1 -w 100ms -i 1 -r 100ms
   DURQUE_BENCH_USERS=2 DURQUE_BENCH_RAMP_SECONDS=1 scripts/benchmark gatling
 Gatling submits real orders. Start a test server with a worker and an isolated database.
 DURQUE_BENCH_ settings: URL=http://127.0.0.1:8080 USERS=100 RAMP_SECONDS=10
