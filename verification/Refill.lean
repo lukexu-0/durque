@@ -18,4 +18,15 @@ theorem firstTick (need rate ticks : Nat) (positive : 0 < rate) :
   · subst ticks; split <;> omega
   · have short := Nat.mul_lt_mul_of_pos_left earlier positive
     split <;> omega
+
+-- One configured bucket, unchanged between observations. Times count whole
+-- microseconds from a common origin. Other admission gates may still block.
+structure Bucket where
+  token : Nat
+  capacity : Nat
+  balance : Nat
+  rate : Nat
+  updated : Nat
+  room : token ≤ capacity
+  positive : 0 < rate
 end Durque.Refill
