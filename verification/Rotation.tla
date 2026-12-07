@@ -8,4 +8,5 @@ CONSTANT Bypass
 Workers == {1, 2}
 Tenants == {1, 2}
 VARIABLES weight, position, credit, seen, holder, log, aborted
+vars == <<weight, position, credit, seen, holder, log, aborted>>
 =============================================================================
