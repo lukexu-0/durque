@@ -10,4 +10,5 @@ Tenants == {1, 2}
 VARIABLES weight, position, credit, seen, holder, log, aborted
 vars == <<weight, position, credit, seen, holder, log, aborted>>
 Leader == IF position[1] < position[2] THEN 1 ELSE 2
+Quantum(t) == IF t = 1 THEN weight ELSE 1
 =============================================================================
