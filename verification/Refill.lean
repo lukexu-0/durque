@@ -53,4 +53,20 @@ theorem firstEligible (b : Bucket) (due now : Nat) :
 theorem unreachable (b : Bucket) (due now limit : Nat) (finite : now < limit)
     (outside : limit ≤ max due b.refill) : ¬ b.eligible due now := by
   rw [firstEligible]; omega
+
+-- ORDER BY due LIMIT 1 before applying the shared gate equals MIN after it.
+-- The seed is one job; empty and missing buckets supply no candidate.
+theorem firstDue (gate first : Nat) (rest : List Nat) :
+    max (rest.foldl min first) gate =
+      (rest.map (fun due => max due gate)).foldl min (max first gate) := by
+  induction rest generalizing first with
+  | nil => rfl
+  | cons d ds ih =>
+    simp only [List.map_cons, List.foldl_cons, ih]
+    rw [show max (min first d) gate = min (max first gate) (max d gate) by omega]
+
+#print axioms firstTick
+#print axioms firstEligible
+#print axioms unreachable
+#print axioms firstDue
 end Durque.Refill
