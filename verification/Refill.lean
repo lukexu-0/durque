@@ -29,4 +29,8 @@ structure Bucket where
   updated : Nat
   room : token ≤ capacity
   positive : 0 < rate
+
+-- An already funded bucket imposes no lower bound, even on clock rollback.
+def Bucket.refill (b : Bucket) :=
+  if b.balance < b.token then b.updated + delay (b.token - b.balance) b.rate else 0
 end Durque.Refill
