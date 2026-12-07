@@ -48,4 +48,9 @@ theorem firstEligible (b : Bucket) (due now : Nat) :
     rw [Nat.mul_zero] at zero
     omega
   · omega
+
+-- Wakeups may discard deadlines outside the representable time range.
+theorem unreachable (b : Bucket) (due now limit : Nat) (finite : now < limit)
+    (outside : limit ≤ max due b.refill) : ¬ b.eligible due now := by
+  rw [firstEligible]; omega
 end Durque.Refill
