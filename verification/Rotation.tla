@@ -1,0 +1,9 @@
+------------------------------ MODULE Rotation ------------------------------
+EXTENDS Naturals, Sequences
+CONSTANT Bypass
+
+\* Two saturated queues of unit-cost jobs, enough quota, no bucket gates. Each
+\* dispatcher independently samples a head, tries the turn lock, then commits
+\* (or aborts). A successful lock reads CURRENT credit, not sampled credit.
+Workers == {1, 2}
+=============================================================================
