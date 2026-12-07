@@ -33,4 +33,8 @@ structure Bucket where
 -- An already funded bucket imposes no lower bound, even on clock rollback.
 def Bucket.refill (b : Bucket) :=
   if b.balance < b.token then b.updated + delay (b.token - b.balance) b.rate else 0
+
+-- Dispatch clamps negative elapsed time to zero and caps the balance.
+def Bucket.eligible (b : Bucket) (due now : Nat) : Prop :=
+  due ≤ now ∧ b.token ≤ min b.capacity (b.balance + b.rate * (now - b.updated))
 end Durque.Refill
