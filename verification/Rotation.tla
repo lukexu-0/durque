@@ -6,4 +6,6 @@ CONSTANT Bypass
 \* dispatcher independently samples a head, tries the turn lock, then commits
 \* (or aborts). A successful lock reads CURRENT credit, not sampled credit.
 Workers == {1, 2}
+Tenants == {1, 2}
+VARIABLES weight, position, credit, seen, holder, log, aborted
 =============================================================================
