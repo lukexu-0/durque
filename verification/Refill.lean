@@ -37,4 +37,15 @@ def Bucket.refill (b : Bucket) :=
 -- Dispatch clamps negative elapsed time to zero and caps the balance.
 def Bucket.eligible (b : Bucket) (due now : Nat) : Prop :=
   due ≤ now ∧ b.token ≤ min b.capacity (b.balance + b.rate * (now - b.updated))
+
+theorem firstEligible (b : Bucket) (due now : Nat) :
+    b.eligible due now ↔ max due b.refill ≤ now := by
+  have room := b.room
+  have paid := firstTick (b.token - b.balance) b.rate (now - b.updated) b.positive
+  unfold Bucket.eligible Bucket.refill
+  split
+  · have zero := firstTick (b.token - b.balance) b.rate 0 b.positive
+    rw [Nat.mul_zero] at zero
+    omega
+  · omega
 end Durque.Refill
