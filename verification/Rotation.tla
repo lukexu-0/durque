@@ -43,4 +43,7 @@ Next == /\ UNCHANGED weight
         /\ \/ Done /\ UNCHANGED vars
            \/ ~Done /\ \E w \in Workers : Sample(w) \/ Reserve(w) \/ Finish(w)
 Spec == Init /\ [][Next]_vars /\ WF_vars(Next) /\ \A w \in Workers : WF_vars(Finish(w) /\ ~Done /\ UNCHANGED weight)
+
+\* Independent oracle over the committed stream. Failed starts buy no credit.
+WeightedPrefix == \A n \in DOMAIN log : log[n] = IF n % (weight + 1) = 0 THEN 2 ELSE 1
 =============================================================================
