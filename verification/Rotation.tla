@@ -13,4 +13,8 @@ Leader == IF position[1] < position[2] THEN 1 ELSE 2
 Quantum(t) == IF t = 1 THEN weight ELSE 1
 Free(t) == \A w \in Workers : holder[w] # t
 Done == Len(log) = 2 * (weight + 1)
+
+Init == /\ weight \in 1..4 /\ position = [t \in Tenants |-> t]
+        /\ credit = [t \in Tenants |-> 0] /\ seen = [w \in Workers |-> 0]
+        /\ holder = seen /\ log = <<>> /\ aborted = {}
 =============================================================================
