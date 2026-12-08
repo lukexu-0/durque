@@ -46,4 +46,6 @@ Spec == Init /\ [][Next]_vars /\ WF_vars(Next) /\ \A w \in Workers : WF_vars(Fin
 
 \* Independent oracle over the committed stream. Failed starts buy no credit.
 WeightedPrefix == \A n \in DOMAIN log : log[n] = IF n % (weight + 1) = 0 THEN 2 ELSE 1
+BoundedCredit == \A t \in Tenants : credit[t] < Quantum(t)
+Progress == <>Done
 =============================================================================
