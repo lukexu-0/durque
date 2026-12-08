@@ -38,4 +38,8 @@ Finish(w) ==
           /\ credit' = [credit EXCEPT ![t] = left]
           /\ position' = [position EXCEPT ![t] = IF left = 0 THEN position[3-t] + 1 ELSE @]
           /\ log' = Append(log, t) /\ UNCHANGED aborted
+
+Next == /\ UNCHANGED weight
+        /\ \/ Done /\ UNCHANGED vars
+           \/ ~Done /\ \E w \in Workers : Sample(w) \/ Reserve(w) \/ Finish(w)
 =============================================================================
