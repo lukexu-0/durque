@@ -42,4 +42,5 @@ Finish(w) ==
 Next == /\ UNCHANGED weight
         /\ \/ Done /\ UNCHANGED vars
            \/ ~Done /\ \E w \in Workers : Sample(w) \/ Reserve(w) \/ Finish(w)
+Spec == Init /\ [][Next]_vars /\ WF_vars(Next) /\ \A w \in Workers : WF_vars(Finish(w) /\ ~Done /\ UNCHANGED weight)
 =============================================================================
