@@ -9,10 +9,14 @@ public record StepResult(String output, String route, SqlEffect effect) {
         Text.validate(output, "output");
         Objects.requireNonNull(effect, "effect");
         if (route != null) {
-            Text.validate(route, "route");
-            if (route.isBlank()) {
-                throw new IllegalArgumentException("route must be nonblank");
-            }
+            validateRoute(route);
+        }
+    }
+
+    static void validateRoute(String route) {
+        Text.validate(route, "route");
+        if (route.isBlank()) {
+            throw new IllegalArgumentException("route must be nonblank");
         }
     }
 
