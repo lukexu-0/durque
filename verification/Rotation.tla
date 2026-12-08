@@ -21,4 +21,11 @@ Init == /\ weight \in 1..4 /\ position = [t \in Tenants |-> t]
 Sample(w) == /\ holder[w] = 0 /\ seen[w] = 0
              /\ seen' = [seen EXCEPT ![w] = position[Leader]]
              /\ UNCHANGED <<position, credit, holder, log, aborted>>
+
+Reserve(w) ==
+    LET pick == IF Bypass /\ ~Free(Leader) THEN 3 - Leader ELSE Leader IN
+    /\ seen[w] # 0
+    /\ holder' = [holder EXCEPT ![w] = IF seen[w] = position[Leader] /\ Free(pick) THEN pick ELSE 0]
+    /\ seen' = [seen EXCEPT ![w] = 0]
+    /\ UNCHANGED <<position, credit, log, aborted>>
 =============================================================================
