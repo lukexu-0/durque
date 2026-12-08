@@ -30,6 +30,15 @@ final class DispatchQueue {
     private static final String HEADS =
             """
             WITH moment AS MATERIALIZED (SELECT clock_timestamp() AS tick),
+            -- Bound the rotation without scanning every tenant on an empty or sparse queue.
+            -- With two or more due entries this is inconclusive: retain the entire rotation.
+            due AS MATERIALIZED (
+                SELECT run_id FROM durque.steps
+                WHERE (status IN ('READY', 'COMPENSATION_READY')
+                    OR (status = 'RUNNING' AND hedge_at IS NOT NULL))
+                  AND coalesce(due_at, hedge_at) <= (SELECT tick FROM moment)
+                ORDER BY coalesce(due_at, hedge_at), run_id, name LIMIT 2
+            ),
             heads AS MATERIALIZED (
                 SELECT t.name AS tenant, t.turn, t.xmin AS stamp, j.*
                 FROM durque.tenants t CROSS JOIN LATERAL (
@@ -54,10 +63,17 @@ final class DispatchQueue {
                             ORDER BY coalesce(s.due_at, s.hedge_at), s.run_id, s.name
                             LIMIT 1 FOR NO KEY UPDATE OF r, s SKIP LOCKED
                         ) j WHERE t.turn > ?
+                          AND t.turn >= (SELECT CASE WHEN EXISTS (SELECT FROM due OFFSET 1) THEN 0
+                              ELSE (SELECT q.turn FROM due d JOIN durque.runs x ON x.id = d.run_id
+                                    JOIN durque.tenants q ON q.name = x.tenant) END)
+                          -- Keep a bounded index probe per tenant: an unrestricted semijoin
+                          -- can lock and sort unrelated heads before applying the page limit.
+                          AND (SELECT true FROM durque.runs live WHERE live.tenant = t.name
+                               AND live.status IN ('RUNNING', 'COMPENSATING') LIMIT 1)
                     """
                     + CAPACITY
                     + """
-                        ORDER BY t.turn LIMIT ?
+                        ORDER BY t.turn LIMIT %d
                     )
                     SELECT h.*, locked.weight, coalesce(nullif(locked.deficit, 0), locked.weight) AS credit,
                            CASE WHEN locked.weight IS NULL THEN EXISTS (
@@ -69,6 +85,12 @@ final class DispatchQueue {
                         FOR NO KEY UPDATE SKIP LOCKED
                     ) locked ON true ORDER BY h.turn
                     """;
+
+    // A parameterized LIMIT makes PostgreSQL cost the generic plan as a 10% scan.
+    // Give the one-head probe its own reusable plan instead of replanning every claim.
+    private static final int PAGE_SIZE = 32;
+    private static final String FIRST = HEADS.formatted(1);
+    private static final String MORE = HEADS.formatted(PAGE_SIZE);
 
     record Job(
             String tenant,
@@ -123,12 +145,10 @@ final class DispatchQueue {
         visited.clear();
         rounds = Long.MAX_VALUE;
         // Read only one tenant on the common path. Page further only for expensive heads.
-        try (var query = c.prepareStatement(HEADS)) {
-            Db.bind(query, catalog.fingerprints(), blockedHedges, blockedBuckets);
-            long after = 0;
-            for (int limit = 1; ; limit = 32) {
-                query.setLong(4, after);
-                query.setInt(5, limit);
+        long after = 0;
+        for (int limit = 1; ; limit = PAGE_SIZE) {
+            try (var query = c.prepareStatement(after == 0 ? FIRST : MORE)) {
+                Db.bind(query, catalog.fingerprints(), blockedHedges, blockedBuckets, after);
                 int scanned = 0;
                 try (var rows = query.executeQuery()) {
                     while (rows.next()) {
