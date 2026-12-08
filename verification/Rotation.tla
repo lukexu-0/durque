@@ -28,4 +28,14 @@ Reserve(w) ==
     /\ holder' = [holder EXCEPT ![w] = IF seen[w] = position[Leader] /\ Free(pick) THEN pick ELSE 0]
     /\ seen' = [seen EXCEPT ![w] = 0]
     /\ UNCHANGED <<position, credit, log, aborted>>
+
+Finish(w) ==
+    LET t == holder[w] IN
+    /\ t # 0 /\ holder' = [holder EXCEPT ![w] = 0] /\ UNCHANGED seen
+    /\ \/ /\ w \notin aborted /\ aborted' = aborted \cup {w}
+          /\ UNCHANGED <<position, credit, log>>
+       \/ LET left == (IF credit[t] = 0 THEN Quantum(t) ELSE credit[t]) - 1 IN
+          /\ credit' = [credit EXCEPT ![t] = left]
+          /\ position' = [position EXCEPT ![t] = IF left = 0 THEN position[3-t] + 1 ELSE @]
+          /\ log' = Append(log, t) /\ UNCHANGED aborted
 =============================================================================
