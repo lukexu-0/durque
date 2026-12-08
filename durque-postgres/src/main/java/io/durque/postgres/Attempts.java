@@ -11,6 +11,7 @@ import java.sql.Connection;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.util.HashMap;
+import java.util.Map;
 import java.util.Objects;
 
 /** Only this boundary authorizes business writes. */
@@ -59,7 +60,8 @@ final class Attempts {
             Connection c, Workflow workflow, Lease lease, Checkpointer save, ResultSet row)
             throws SQLException {
         var dependencies = workflow.step(lease.step()).dependencies();
-        var outputs = new HashMap<String, String>();
+        int capacity = dependencies.size() + (lease.compensating() ? 1 : 0);
+        Map<String, String> outputs = capacity == 0 ? Map.of() : HashMap.newHashMap(capacity);
         if (!dependencies.isEmpty()) {
             Db.query(
                     c,
