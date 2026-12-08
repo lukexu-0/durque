@@ -50,17 +50,23 @@ check() {
     tlc "$1" "$1" || { cat "$1.log" >&2; exit 1; }
     printf '%s: ' "$1"
     grep '^[0-9].* distinct states found' "$1.log"
-    # A vacuous model, timeout or syntax error must not count as detecting the removed guard.
+    witness "$1" "${1}Broken" "$2"
+}
+
+# A vacuous model, timeout or syntax error must not count as detecting a removed guard.
+witness() {
     local rc=0
-    tlc "$1" "${1}Broken" || rc=$?
-    if [[ $rc != 12 ]] || ! grep -Fq "Invariant $2 is violated" "${1}Broken.log"; then
-        cat "${1}Broken.log" >&2
+    tlc "$1" "$2" || rc=$?
+    if [[ $rc != 12 ]] || ! grep -Fq "Invariant $3 is violated" "$2.log"; then
+        cat "$2.log" >&2
         exit 1
     fi
-    echo "Counterexample confirmed: removing the guard violates $2"
+    echo "Counterexample confirmed: $2 violates $3"
     mkdir -p "$cache/counterexamples"
-    mv "${1}Broken.log" "$cache/counterexamples/$1.log"
+    mv "$2.log" "$cache/counterexamples/$2.log"
 }
 check Fencing LiveAtValidation
 check Admission QuotaRespected
+witness Admission AdmissionStale QuotaRespected
+check Rotation WeightedPrefix
 check Publication NoLeakedPin
