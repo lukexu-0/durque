@@ -17,4 +17,8 @@ Done == Len(log) = 2 * (weight + 1)
 Init == /\ weight \in 1..4 /\ position = [t \in Tenants |-> t]
         /\ credit = [t \in Tenants |-> 0] /\ seen = [w \in Workers |-> 0]
         /\ holder = seen /\ log = <<>> /\ aborted = {}
+
+Sample(w) == /\ holder[w] = 0 /\ seen[w] = 0
+             /\ seen' = [seen EXCEPT ![w] = position[Leader]]
+             /\ UNCHANGED <<position, credit, holder, log, aborted>>
 =============================================================================
