@@ -15,4 +15,7 @@ def earlier (a b : Ticket) : Prop :=
   a.time < b.time ∨ a.time = b.time ∧
     (a.phase < b.phase ∨ a.phase = b.phase ∧
       (a.tie < b.tie ∨ a.tie = b.tie ∧ a.sequence < b.sequence))
+
+theorem tieBreak (a b : Ticket) (different : a ≠ b) : earlier a b ∨ earlier b a := by
+  cases a; cases b; simp [earlier] at *; omega
 end Durque.Replay
