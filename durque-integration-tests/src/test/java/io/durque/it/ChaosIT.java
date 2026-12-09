@@ -21,7 +21,6 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.sql.SQLException;
 import java.time.Duration;
-import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -39,12 +38,9 @@ class ChaosIT extends PostgresIT {
     private static final Duration LEASE = Duration.ofSeconds(30);
 
     @BeforeAll
-    void createLedger() throws SQLException {
+    void createLedger() {
         // No uniqueness constraint: duplicate effects must be visible, not rejected by the ledger.
-        try (var connection = dataSource.getConnection();
-                var sql = connection.createStatement()) {
-            sql.execute("CREATE TABLE chaos_effects (run_id uuid NOT NULL, entry text NOT NULL)");
-        }
+        jdbc.execute("CREATE TABLE chaos_effects (run_id uuid NOT NULL, entry text NOT NULL)");
     }
 
     @Test
@@ -115,18 +111,10 @@ class ChaosIT extends PostgresIT {
                 result.withEffect(connection -> {
                     result.effect().apply(connection);
                     int pid = connection.unwrap(PGConnection.class).getBackendPID();
-                    try (var admin = dataSource.getConnection();
-                            var kill =
-                                    admin.prepareStatement(
-                                            "SELECT pg_terminate_backend(?, 3000)")) {
-                        kill.setInt(1, pid);
-                        try (var rows = kill.executeQuery()) {
-                            assertThat(rows.next()).isTrue();
-                            assertThat(rows.getBoolean(1))
-                                    .as("PostgreSQL terminated the writer")
-                                    .isTrue();
-                        }
-                    }
+                    var terminated =
+                            jdbc.queryForObject(
+                                    "SELECT pg_terminate_backend(?, 3000)", Boolean.class, pid);
+                    assertThat(terminated).as("PostgreSQL terminated the writer").isTrue();
                 });
         assertThatThrownBy(() -> engine.complete(lease, interrupted))
                 .isInstanceOf(DurqueException.class);
@@ -262,26 +250,17 @@ class ChaosIT extends PostgresIT {
                 new Submission(workflow.name(), workflow.name(), 1, "request", "input"));
     }
 
-    private void assertDebited(Durque engine, UUID id) throws SQLException {
+    private void assertDebited(Durque engine, UUID id) {
         var run = engine.find(id).orElseThrow();
         assertThat(run.status()).isEqualTo(RunStatus.SUCCEEDED);
         assertThat(run.steps().get("debit").output()).isEqualTo("paid");
         assertThat(entries(id)).containsExactly("debit");
     }
 
-    private List<String> entries(UUID id) throws SQLException {
-        try (var connection = dataSource.getConnection();
-                var query =
-                        connection.prepareStatement(
-                                "SELECT entry FROM chaos_effects WHERE run_id = ? ORDER BY entry")) {
-            query.setObject(1, id);
-            try (var rows = query.executeQuery()) {
-                var entries = new ArrayList<String>();
-                while (rows.next()) {
-                    entries.add(rows.getString(1));
-                }
-                return entries;
-            }
-        }
+    private List<String> entries(UUID id) {
+        return jdbc.queryForList(
+                "SELECT entry FROM chaos_effects WHERE run_id = ? ORDER BY entry",
+                String.class,
+                id);
     }
 }
