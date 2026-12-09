@@ -6,7 +6,7 @@ Run durable Java workflows on PostgreSQL, inside the same Spring Boot process th
 
 ## Try the order workflow
 
-With Docker Compose v2 or newer:
+With Docker Compose v2, `curl` and `jq`:
 
 ```sh
 docker compose up --build --wait
@@ -64,7 +64,9 @@ Workflow dispatch() {
 }
 ```
 
-Assuming an application table `orders(id text primary key, method text)`, inject `io.durque.spring.DurqueClient` into a Spring service. Calling `client.submit(new Submission("store", "dispatch", 1, orderId, orderId))` inside the same JDBC `@Transactional` method as the insert makes both visible at commit, or neither on rollback. An unrelated active transaction is rejected. With no transaction, the client opens one.
+Assuming an application table `orders(id text primary key, method text)`, inject `io.durque.spring.DurqueClient` into a Spring service. Call `client.submit(new Submission("store", "dispatch", 1, orderId, orderId))` in the JDBC `@Transactional` method that writes the order. They commit or roll back together. A connection bound only for cleanup does not count as enlistment. An unrelated JDBC transaction is rejected; without a transaction the client opens one.
+
+Submit **before** commit. Spring's raw `TransactionSynchronization.afterCommit()` can still expose a bound connection with no commit left. Start a fresh transaction for work triggered after commit, or use a transactional outbox.
 
 Without Spring, depend on `io.durque:durque-postgres` and supply a connection pool:
 
@@ -77,7 +79,7 @@ try (var worker = engine.start(io.durque.WorkerConfig.defaults("node-a"))) {
 }
 ```
 
-Use `engine.submit(connection, request)` to join a caller-managed JDBC transaction with autocommit off. Commit or roll it back yourself. Close workers before closing the pool. For custom runtimes the low-level API separates `claim`, `heartbeat`, `invoke`, `complete`, `fail` and `reconcile`.
+Use `engine.submit(connection, request)` to join a caller-managed JDBC transaction with autocommit off. Commit or roll it back yourself. Use PostgreSQL `READ COMMITTED` for fresh conflict lookups. At stricter isolation levels be prepared to retry the entire business transaction on serialization failure. The engine never retries a transaction whose commit outcome is unknown. Close workers before closing the pool. For custom runtimes the low-level API separates `claim`, `heartbeat`, `invoke`, `complete`, `fail` and `reconcile`.
 
 ## Execution contract
 
@@ -98,9 +100,9 @@ engine.configureTenant("store", new io.durque.TenantPolicy(3, 12));
 engine.configureBucket("carrier", new io.durque.BucketPolicy(20, 5.0));
 ```
 
-Tenant rows store weighted deficit and rotation position. Each rotation earns the tenant's weight; `.cost(n)` consumes deficit. Quotas count live physical attempts across JVMs. Rows locked by another dispatcher can be skipped, so weights control service over time, not strict admission order. `.bucket("carrier")` consumes one global token per attempt, including a hedge. An unconfigured bucket blocks its steps. The example admits a burst of 20, then replenishes five per second.
+Tenant rows store weighted deficit and rotation position. Each rotation earns the tenant's weight; `.cost(n)` consumes deficit. A contended dispatcher turn is not a free pass for a lower-weight tenant. Busy run rows and renewing tenants can be bypassed. Quotas count live physical attempts across JVMs; reducing a quota does not revoke existing work. `.bucket("carrier")` consumes one global token per attempt, including a hedge. An unconfigured bucket blocks its steps. The example admits a burst of 20, then replenishes five per second.
 
-Each JVM uses virtual threads, a bounded adaptive limit driven by observed errors and latency, and `worker.healthy(false)` to constrain new admissions during downstream trouble. `.delay(duration)` and retry deadlines persist in PostgreSQL. Local hierarchical timing wheels wake workers and renew leases; polling discovers work submitted elsewhere. Database time decides eligibility. `.speculateAfter(duration)` allows one redundant attempt in the same logical round. Use it only for repeatable work; the first valid success wins.
+Each JVM uses virtual threads, a bounded adaptive limit driven by errors and latency, and `worker.healthy(false)` to constrain new admissions. `.delay(duration)` and retry deadlines persist in PostgreSQL. The local hierarchical timing wheel drives wakeups and renewals. A successful standalone submission or fork signals idle workers on the same engine **after commit**. Polling discovers caller-owned commits and submissions from other JVMs. Database time decides eligibility; lease budgets use whole milliseconds. `.speculateAfter(duration)` allows one redundant attempt per logical round. Only use it for repeatable work.
 
 ## Inspect, replay and fork
 
@@ -122,16 +124,20 @@ Invalid JSON or options return `400`, missing runs/definitions/revisions `404`, 
 
 ## Verification and debugging
 
-Run from the repository root. Set `JAVA_HOME` to JDK 27. The checked-in wrapper pins Maven and the distribution checksum. Native PostgreSQL 18+ server tools, `psql` and Python 3 are required for the packaged E2E harness. It uses loopback, disposable credentials and separate databases.
+Run from the repository root. Set `JAVA_HOME` to JDK 27. The checked-in wrapper pins Maven and the distribution checksum. The packaged E2E harness needs Python 3 and PostgreSQL 18+ server tools (`pg_config`, `psql`, `initdb`, `pg_ctl`, `postgres`) on the path. Run it on a POSIX system as a non-root user. It uses loopback, disposable credentials and separate databases.
 
 ```sh
 scripts/lint                         # ShellCheck, actionlint, Python syntax, Compose
 ./mvnw spotless:apply               # format Java after changes
 scripts/verify                       # Testcontainers integration + native packaged E2E
 scripts/with-postgres scripts/verify # alternative: no Docker daemon needed
+scripts/smoke-compose                # verified JAR, Compose ≥2.24.4, curl --json, jq
+scripts/prove                        # Lean 4 + TLA+/TLC, independent of Maven
 ```
 
-`verify` enforces compiler warnings, formatting and Checkstyle, runs unit and PostgreSQL tests, then drives two packaged JVMs over HTTP. The E2E harness checks restart persistence, branch output, SQL effects, compensation, history, forks, conflicts and metrics. `ChaosIT` kills a separate worker process, terminates database sessions, cuts TCP connections and races duplicate deliveries. `FencingSchedulesIT` explores 72 feasible serial schedules of two deliveries, expiry, failure, completion and replay against PostgreSQL. It is a bounded check, not proof for arbitrary interleavings.
+`verify` enforces compiler warnings, formatting and Checkstyle. It then starts a producer-only JVM and a worker-only JVM concurrently on an empty database, checks committed business rows, and restarts a combined JVM to replay and fork. `smoke-compose` tests the packaged JAR with restricted database roles in a separate project on a random loopback port. CI retains the JAR and its SHA-256 checksum.
+
+`ChaosIT` kills a worker process, terminates database sessions, cuts TCP connections and races duplicate deliveries. `FencingSchedulesIT` explores 72 feasible orderings of two deliveries, expiry, failure, completion and replay on PostgreSQL. Additional generated tests vary fork cuts, conflicts, compensation outcomes, quotas, retry budgets, clock boundaries and Spring enlistment.
 
 To reproduce a schedule without threads, add `durque-testkit` to your test dependencies:
 
@@ -148,17 +154,39 @@ var trace = simulation.history();
 
 Replay requires the same seed, fault configuration and deterministic handlers. Use `simulation.clock()` for time and `advance(duration)` for stepping. The simulator runs the graph planner and models competing deliveries, leases, retries and outages. It rejects SQL effects; it does not model JDBC transactions, quotas or token buckets. Use the PostgreSQL suite for those.
 
+### What is proved
+
+`scripts/prove` checks the [Lean theorems and TLA+ models](verification/) on JDK 27. On Linux x86-64 and macOS arm64 it downloads checksum-pinned TLC 1.8.0 and Lean 4.37.1 under `.durque/` (about 690 MB compressed; `curl`, `shasum`, `tar` and `zstd` required). Set `LEAN` to an installed executable to skip the Lean download. TLC also runs five deliberately broken configurations. Each must violate its **specific** invariant; traces are kept in `.durque/counterexamples/`.
+
+| Invariant | Formal evidence | Executable boundary |
+| --- | --- | --- |
+| A worker write needs matching identity and an unexpired lease **after** locking. Reaping cannot revive a fence. One winner, at most one write per checkpoint token and phase. | `Fencing.lean` induction over arbitrary finite traces; `Fencing.tla` checks two rounds, four fences, six ticks, two tokens. Removing the post-lock check admits an expired write. | `PostLockIT`, `FencingSchedulesIT`, `AtomicityIT` |
+| A delayed renewal cannot silently consume a newly allocated slot. A successful claim fits the current cap. | `Admission.lean` slot ledger; `Admission.tla` checks four tasks, caps 1–2 and three clock values. Removing the renewal lock **or** reusing a stale snapshot overbooks a tenant. | `AdmissionRaceIT` with real lock waits and different pool isolation defaults |
+| Jumping empty rounds preserves the first affordable head and exact debit. Positive weights and costs ≤100 bound an eligible head's wait to 100 **visits**, not 100 polls. | `Admission.lean`; `Rotation.tla` checks two dispatchers, two backlogged queues, weights 1–4 versus 1 and two rotations. Skipping a locked turn violates the weighted prefix. | `DispatchIT`, `AdmissionRaceIT` |
+| Token conservation, earliest affordable microsecond and one refill calculation per bucket; advancing the wheel misses no due slots. Adaptive limits stay within configured bounds. | `Admission.lean`, `Refill.lean`, `Timing.lean` for scaled decimal units, ordered base-64 slots and arbitrary control signals | `DeadlineIT`, `DispatchIT`, `TimingWheelTest`, `AdaptiveConcurrencyTest` |
+| A join waits for every input, honors all required routes and skips unreachable paths. Completed, owned compensations unwind once in reverse topological order when they succeed. | `Orchestration.lean` over arbitrary edge lists and distinct topological orders | `PlannerTest`, `WorkflowIT`, `SimulationTest` |
+| A saved revision equals forward replay. Later commits cannot leak into a fork; nested forks inherit only forward receipts through the cut. | `Recovery.lean` over arbitrary sparse histories | `HistoryIT`, `AtomicityIT` |
+| Conflicting latest-version requests pin only the winner; retry after lost acknowledgement returns the same ID. | `Publication.tla` with two catalogs, one key, one rollback and one lost reply per client. Omitting losing-pin cleanup leaves an unused definition. | `AdmissionRaceIT`, `WorkflowIT`, `EnlistmentIT` |
+
+Lean proves properties of the stated models, not compiled Java or PostgreSQL. TLC exhausts the configured finite state spaces, not all deployments. The models assume atomic database writes, fresh post-lock snapshots, unique fences, a monotone database clock and consistent definitions. Fair progress assumes continued service, eventual lock release and bounded faults. A partitioned worker may keep running after a watchdog interrupt. A crash after sending a remote request but before committing its result can duplicate that request; only the database effect is fenced. The outbox model assumes the application also keys its outbox by run ID.
+
 ## Observability and measurements
 
 ```sh
 DURQUE_TRACING_ENABLED=true docker compose --profile observability up --build --wait
 ```
 
-Inspect the [Grafana dashboard](http://127.0.0.1:3000/d/durque), [Prometheus targets](http://127.0.0.1:9090/targets) and [Jaeger traces](http://127.0.0.1:16686). Jaeger is in-memory. `/actuator/health` and `/actuator/prometheus` are served on the API port. Micrometer timers record attempt duration by workflow, step, result and execution mode; worker gauges report active attempts and the current limit. The starter uses the host observation registry. Stop the optional stack with `docker compose --profile observability down`.
+Inspect the [Grafana dashboard](http://127.0.0.1:3000/d/durque), [Prometheus targets](http://127.0.0.1:9090/targets) and [Jaeger traces](http://127.0.0.1:16686). Jaeger is in-memory. `/actuator/health` and `/actuator/prometheus` are served on the API port. Micrometer measures durations, outcomes, active attempts and adaptive limits. The starter uses the host observation registry. Only a W3C `traceparent` crosses the durable queue, not baggage. Each attempt, including a retry on another JVM, is a child of its submitting span. Stop the optional stack with `docker compose --profile observability down`.
 
 ```sh
-scripts/benchmark jmh -p width=8 -f 1 -wi 1 -w 100ms -i 1 -r 100ms
+scripts/benchmark engine 500       # two embedded pools, 8 tenants, 16 outstanding
+scripts/benchmark engine idle 20   # one embedded worker, 25 ms idle between runs
+scripts/benchmark history 50000    # latest and as-of reads with deep checkpoint history
+scripts/benchmark jmh PlannerBenchmark -p width=8 -prof gc -f 1 -wi 1 -w 100ms -i 1 -r 100ms
+scripts/benchmark jmh TimerBenchmark -f 1 -wi 2 -i 3 -w 100ms -r 100ms
 DURQUE_BENCH_USERS=2 DURQUE_BENCH_RAMP_SECONDS=1 scripts/benchmark gatling
 ```
 
-JMH measures one in-memory fan-in or fan-out decision, not queue throughput. Gatling submits distinct real orders to `DURQUE_BENCH_URL` (default `http://127.0.0.1:8080`) and checks committed outcomes. Use an isolated database. The group includes polling delay; per-request HTTP latency does not measure workflow duration. Reports go to `durque-benchmarks/target/gatling/`. The short commands are smoke runs, not capacity estimates. Keep worker count, data distribution, poll interval, database hardware and load fixed for comparisons.
+`engine` and `history` each start a disposable native PostgreSQL database. Engine throughput includes submission and drain; run percentiles use database creation and final revision timestamps for successful one-step flows. Idle throughput includes the deliberate gap; latency does not. History seeds consistent checkpoint deltas outside the timed section, warms both readers and validates every result. Its 20-sample p99 is the worst observation.
+
+JMH measures in-memory planning or timer operations, not queue throughput. Gatling submits distinct orders to `DURQUE_BENCH_URL` (default `http://127.0.0.1:8080`) and checks committed outcomes; use an isolated database. Its group time includes polling. Reports go to `durque-benchmarks/target/gatling/`. Short runs are comparisons, not capacity estimates. Hold worker count, data distribution, poll interval, hardware and offered load fixed.
