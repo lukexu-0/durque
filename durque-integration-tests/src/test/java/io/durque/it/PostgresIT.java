@@ -9,6 +9,7 @@ import javax.sql.DataSource;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.TestInstance;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.testcontainers.postgresql.PostgreSQLContainer;
 
 /** Each class owns one disposable database, even when sharing an external PostgreSQL server. */
@@ -40,6 +41,7 @@ abstract class PostgresIT {
     protected final String username = ADMIN_USER;
     protected final String password = ADMIN_PASSWORD;
     protected DataSource dataSource;
+    protected JdbcTemplate jdbc;
     private HikariDataSource pool;
 
     @BeforeAll
@@ -54,6 +56,7 @@ abstract class PostgresIT {
         config.setConnectionTimeout(5000);
         pool = new HikariDataSource(config);
         dataSource = pool;
+        jdbc = new JdbcTemplate(dataSource);
     }
 
     @AfterAll
