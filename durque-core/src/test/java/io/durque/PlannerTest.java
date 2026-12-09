@@ -16,12 +16,10 @@ import static org.assertj.core.api.Assertions.assertThatIllegalArgumentException
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.time.Instant;
-import java.util.Arrays;
+import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.function.Function;
-import java.util.stream.Collectors;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
@@ -43,50 +41,21 @@ class PlannerTest {
                         .step(step("start"))
                         .step(step("independent"))
                         .build();
-        var initial =
-                plan(
-                        workflow,
-                        RunStatus.RUNNING,
-                        state("join", WAITING),
-                        state("left", WAITING),
-                        state("right", WAITING),
-                        state("independent", WAITING),
-                        state("start", WAITING));
+        var initial = running(workflow);
         assertThat(initial.status()).isEqualTo(RunStatus.RUNNING);
         assertThat(initial.changes()).isEqualTo(Map.of("independent", READY, "start", READY));
         assertThatThrownBy(() -> initial.changes().clear())
                 .isInstanceOf(UnsupportedOperationException.class);
 
-        var fanout =
-                plan(
-                        workflow,
-                        RunStatus.RUNNING,
-                        state("start", SUCCEEDED),
-                        state("left", WAITING),
-                        state("right", WAITING),
-                        state("independent", RUNNING),
-                        state("join", WAITING));
+        var start = state("start", SUCCEEDED);
+        var fanout = running(workflow, start, state("independent", RUNNING));
         assertThat(fanout.changes()).isEqualTo(Map.of("left", READY, "right", READY));
-        var pending =
-                plan(
-                        workflow,
-                        RunStatus.RUNNING,
-                        state("start", SUCCEEDED),
-                        state("left", SUCCEEDED),
-                        state("right", RUNNING),
-                        state("independent", READY),
-                        state("join", WAITING));
-        assertThat(pending.status()).isEqualTo(RunStatus.RUNNING);
-        assertThat(pending.changes()).isEmpty();
-        var joined =
-                plan(
-                        workflow,
-                        RunStatus.RUNNING,
-                        state("start", SUCCEEDED),
-                        state("left", SUCCEEDED),
-                        state("right", SUCCEEDED),
-                        state("independent", READY),
-                        state("join", WAITING));
+
+        var left = state("left", SUCCEEDED);
+        var independent = state("independent", READY);
+        var pending = running(workflow, start, left, state("right", RUNNING), independent);
+        assertThat(pending).isEqualTo(new Planner.Plan(RunStatus.RUNNING, Map.of()));
+        var joined = running(workflow, start, left, state("right", SUCCEEDED), independent);
         assertThat(joined.changes()).isEqualTo(Map.of("join", READY));
     }
 
@@ -100,39 +69,23 @@ class PlannerTest {
                         .step(step("notify").after("pickup"))
                         .step(step("join").after("notify", "ship"))
                         .build();
-        var branch =
-                plan(
-                        workflow,
-                        RunStatus.RUNNING,
-                        routed("choose", "ship"),
-                        state("pickup", WAITING),
-                        state("notify", WAITING),
-                        state("ship", WAITING),
-                        state("join", WAITING));
+        var choice = routed("choose", "ship");
+        // Supply ship first so snapshot order cannot stand in for plan order.
+        var branch = running(workflow, choice, state("ship", WAITING));
         assertThat(branch.status()).isEqualTo(RunStatus.RUNNING);
         assertThat(branch.changes())
                 .isEqualTo(Map.of("ship", READY, "pickup", SKIPPED, "notify", SKIPPED));
         assertThat(branch.changes().keySet()).containsExactly("pickup", "notify", "ship");
         var joined =
-                plan(
+                running(
                         workflow,
-                        RunStatus.RUNNING,
-                        routed("choose", "ship"),
+                        choice,
                         state("pickup", SKIPPED),
                         state("notify", SKIPPED),
-                        state("ship", SUCCEEDED),
-                        state("join", WAITING));
+                        state("ship", SUCCEEDED));
         assertThat(joined.changes()).isEqualTo(Map.of("join", READY));
 
-        var skipped =
-                plan(
-                        workflow,
-                        RunStatus.RUNNING,
-                        state("choose", SUCCEEDED),
-                        state("pickup", WAITING),
-                        state("notify", WAITING),
-                        state("ship", WAITING),
-                        state("join", WAITING));
+        var skipped = running(workflow, state("choose", SUCCEEDED));
         assertThat(skipped.changes())
                 .isEqualTo(
                         Map.of(
@@ -150,42 +103,16 @@ class PlannerTest {
                         .step(step("third"))
                         .step(step("join").when("second", "accept").when("third", "approved"))
                         .build();
-        var pending =
-                plan(
-                        workflow,
-                        RunStatus.RUNNING,
-                        routed("first", "yes"),
-                        routed("second", "reject"),
-                        state("third", RUNNING),
-                        state("join", WAITING));
-        assertThat(pending.changes()).isEmpty();
-        var mismatch =
-                plan(
-                        workflow,
-                        RunStatus.RUNNING,
-                        routed("first", "yes"),
-                        routed("second", "reject"),
-                        routed("third", "approved"),
-                        state("join", WAITING));
-        assertThat(mismatch.changes()).isEqualTo(Map.of("join", SKIPPED));
-        var missing =
-                plan(
-                        workflow,
-                        RunStatus.RUNNING,
-                        routed("first", "no"),
-                        state("second", WAITING),
-                        routed("third", "approved"),
-                        state("join", WAITING));
-        assertThat(missing.changes()).isEqualTo(Map.of("second", SKIPPED, "join", SKIPPED));
-        var matching =
-                plan(
-                        workflow,
-                        RunStatus.RUNNING,
-                        routed("first", "yes"),
-                        routed("second", "accept"),
-                        routed("third", "approved"),
-                        state("join", WAITING));
-        assertThat(matching.changes()).isEqualTo(Map.of("join", READY));
+        var yes = routed("first", "yes");
+        var reject = routed("second", "reject");
+        var approved = routed("third", "approved");
+        assertThat(running(workflow, yes, reject, state("third", RUNNING)).changes()).isEmpty();
+        assertThat(running(workflow, yes, reject, approved).changes())
+                .isEqualTo(Map.of("join", SKIPPED));
+        assertThat(running(workflow, routed("first", "no"), approved).changes())
+                .isEqualTo(Map.of("second", SKIPPED, "join", SKIPPED));
+        assertThat(running(workflow, yes, routed("second", "accept"), approved).changes())
+                .isEqualTo(Map.of("join", READY));
     }
 
     @ParameterizedTest
@@ -210,16 +137,7 @@ class PlannerTest {
         for (var left : branchStates("left")) {
             for (var right : branchStates("right")) {
                 var branches = List.of(left, right);
-                var result =
-                        plan(
-                                workflow,
-                                RunStatus.RUNNING,
-                                gate("a", left),
-                                gate("b", right),
-                                left,
-                                right,
-                                state("join", WAITING),
-                                state("tail", WAITING));
+                var result = running(workflow, gate("a", left), gate("b", right), left, right);
                 var expected = new LinkedHashMap<String, StepStatus>();
                 // WAITING here means its gate just closed; it settles exactly like a prior skip.
                 branches.stream()
@@ -239,11 +157,8 @@ class PlannerTest {
                 assertThat(result.changes())
                         .as("branches %s", branches)
                         .containsExactlyEntriesOf(expected);
-                assertThat(result.status())
-                        .isEqualTo(
-                                expected.containsKey("tail")
-                                        ? RunStatus.SUCCEEDED
-                                        : RunStatus.RUNNING);
+                var status = expected.containsKey("tail") ? RunStatus.SUCCEEDED : RunStatus.RUNNING;
+                assertThat(result.status()).as("branches %s", branches).isEqualTo(status);
             }
         }
     }
@@ -277,28 +192,21 @@ class PlannerTest {
                         .step(step("index").compensate(ACTION))
                         .build();
         var failed =
-                plan(
+                running(
                         workflow,
-                        RunStatus.RUNNING,
                         state("reserve", SUCCEEDED),
                         state("deliver", FAILED),
-                        state("receipt", WAITING),
                         state("charge", SUCCEEDED),
                         state("archive", READY),
                         state("index", RUNNING),
                         state("audit", SUCCEEDED));
         assertThat(failed.status()).isEqualTo(RunStatus.COMPENSATING);
         assertThat(failed.changes())
-                .isEqualTo(
-                        Map.of(
-                                "receipt",
-                                CANCELLED,
-                                "archive",
-                                CANCELLED,
-                                "index",
-                                CANCELLED,
-                                "charge",
-                                COMPENSATION_READY));
+                .hasSize(4)
+                .containsEntry("receipt", CANCELLED)
+                .containsEntry("archive", CANCELLED)
+                .containsEntry("index", CANCELLED)
+                .containsEntry("charge", COMPENSATION_READY);
     }
 
     @Test
@@ -309,44 +217,27 @@ class PlannerTest {
                         .step(step("reserve").compensate(ACTION))
                         .step(step("deliver").after("charge"))
                         .build();
-        for (StepStatus active : new StepStatus[] {COMPENSATION_READY, COMPENSATING}) {
-            var waiting =
+        var waiting = new Planner.Plan(RunStatus.COMPENSATING, Map.of());
+        var next = new Planner.Plan(RunStatus.COMPENSATING, Map.of("reserve", COMPENSATION_READY));
+        var done = new Planner.Plan(RunStatus.COMPENSATED, Map.of());
+        var failed = new Planner.Plan(RunStatus.COMPENSATION_FAILED, Map.of());
+        record Scenario(StepStatus charge, StepStatus reserve, Planner.Plan expected) {}
+        for (var scenario :
+                List.of(
+                        new Scenario(COMPENSATION_READY, SUCCEEDED, waiting),
+                        new Scenario(COMPENSATING, SUCCEEDED, waiting),
+                        new Scenario(COMPENSATED, SUCCEEDED, next),
+                        new Scenario(COMPENSATED, COMPENSATED, done),
+                        new Scenario(COMPENSATION_FAILED, SUCCEEDED, failed))) {
+            var result =
                     plan(
                             workflow,
                             RunStatus.COMPENSATING,
-                            state("charge", active),
-                            state("reserve", SUCCEEDED),
+                            state("charge", scenario.charge()),
+                            state("reserve", scenario.reserve()),
                             state("deliver", FAILED));
-            assertThat(waiting.status()).isEqualTo(RunStatus.COMPENSATING);
-            assertThat(waiting.changes()).isEmpty();
+            assertThat(result).as("%s", scenario).isEqualTo(scenario.expected());
         }
-        var next =
-                plan(
-                        workflow,
-                        RunStatus.COMPENSATING,
-                        state("charge", COMPENSATED),
-                        state("reserve", SUCCEEDED),
-                        state("deliver", FAILED));
-        assertThat(next.status()).isEqualTo(RunStatus.COMPENSATING);
-        assertThat(next.changes()).isEqualTo(Map.of("reserve", COMPENSATION_READY));
-        var done =
-                plan(
-                        workflow,
-                        RunStatus.COMPENSATING,
-                        state("charge", COMPENSATED),
-                        state("reserve", COMPENSATED),
-                        state("deliver", FAILED));
-        assertThat(done.status()).isEqualTo(RunStatus.COMPENSATED);
-        assertThat(done.changes()).isEmpty();
-        var failed =
-                plan(
-                        workflow,
-                        RunStatus.COMPENSATING,
-                        state("charge", COMPENSATION_FAILED),
-                        state("reserve", SUCCEEDED),
-                        state("deliver", FAILED));
-        assertThat(failed.status()).isEqualTo(RunStatus.COMPENSATION_FAILED);
-        assertThat(failed.changes()).isEmpty();
     }
 
     @Test
@@ -358,16 +249,9 @@ class PlannerTest {
                         .step(step("ship").after("pack").compensate(ACTION))
                         .step(step("notify").after("ship"))
                         .build();
-        var inherited = new StepView("reserve", SUCCEEDED, 0, "parent", null, null, null, null);
+        var inherited = inherited("reserve");
         var partial = new StepView("ship", FAILED, 1, null, null, "saved", "error", null);
-        var failed =
-                plan(
-                        workflow,
-                        RunStatus.RUNNING,
-                        inherited,
-                        state("pack", SUCCEEDED),
-                        partial,
-                        state("notify", WAITING));
+        var failed = running(workflow, inherited, state("pack", SUCCEEDED), partial);
         assertThat(failed.status()).isEqualTo(RunStatus.FAILED);
         assertThat(failed.changes()).isEqualTo(Map.of("notify", CANCELLED));
     }
@@ -392,7 +276,6 @@ class PlannerTest {
                         plan(
                                 workflow,
                                 status,
-                                state("a", WAITING),
                                 reserve,
                                 charge,
                                 state("unmanaged", SUCCEEDED),
@@ -431,7 +314,7 @@ class PlannerTest {
     private static List<StepView> undoStates(String name) {
         return List.of(
                 state(name, SUCCEEDED),
-                new StepView(name, SUCCEEDED, 0, "parent", null, null, null, null),
+                inherited(name),
                 state(name, COMPENSATED),
                 state(name, COMPENSATION_READY),
                 state(name, COMPENSATING),
@@ -459,47 +342,49 @@ class PlannerTest {
         Workflow workflow =
                 Workflow.builder("done", 1).step(step("job").compensate(ACTION)).build();
         var result = plan(workflow, status, state("job", SUCCEEDED));
-        assertThat(result.status()).isEqualTo(status);
-        assertThat(result.changes()).isEmpty();
+        assertThat(result).isEqualTo(new Planner.Plan(status, Map.of()));
     }
 
     @Test
     void rejectsIncompleteOrMismatchedSnapshotsRatherThanAdvancingTheWrongRun() {
         Workflow workflow = Workflow.builder("job", 1).step(step("send")).build();
-        assertThatIllegalArgumentException()
-                .isThrownBy(() -> Planner.advance(workflow, RunStatus.RUNNING, Map.of()));
-        assertThatIllegalArgumentException()
-                .isThrownBy(() ->
-                        Planner.advance(
-                                workflow,
-                                RunStatus.RUNNING,
-                                Map.of("send", state("other", SUCCEEDED))));
+        var mismatched = state("other", SUCCEEDED);
+        reject(workflow, RunStatus.RUNNING, Map.of());
+        reject(workflow, RunStatus.RUNNING, Map.of("send", mismatched));
         var pair = Workflow.builder("pair", 1).step(step("a")).step(step("b")).build();
         for (RunStatus status : List.of(RunStatus.RUNNING, RunStatus.COMPENSATING)) {
-            assertThatIllegalArgumentException()
-                    .isThrownBy(() ->
-                            Planner.advance(
-                                    pair,
-                                    status,
-                                    Map.of(
-                                            "a",
-                                            state("a", FAILED),
-                                            "b",
-                                            state("other", SUCCEEDED))));
+            reject(pair, status, Map.of("a", state("a", FAILED), "b", mismatched));
         }
+    }
+
+    private static void reject(
+            Workflow workflow, RunStatus status, Map<String, StepView> snapshot) {
+        assertThatIllegalArgumentException()
+                .isThrownBy(() -> Planner.advance(workflow, status, snapshot));
     }
 
     private static Step.Builder step(String name) {
         return Step.named(name, ACTION);
     }
 
+    private static Planner.Plan running(Workflow workflow, StepView... views) {
+        return plan(workflow, RunStatus.RUNNING, views);
+    }
+
+    // Unspecified steps are still waiting; keep explicit views in encounter order.
     private static Planner.Plan plan(Workflow workflow, RunStatus status, StepView... views) {
-        return Planner.advance(
-                workflow,
-                status,
-                Arrays.stream(views)
-                        .collect(
-                                Collectors.toUnmodifiableMap(StepView::name, Function.identity())));
+        var snapshot = new LinkedHashMap<String, StepView>();
+        for (var view : views) {
+            snapshot.put(view.name(), view);
+        }
+        for (var name : workflow.steps().keySet()) {
+            snapshot.computeIfAbsent(name, key -> state(key, WAITING));
+        }
+        return Planner.advance(workflow, status, Collections.unmodifiableMap(snapshot));
+    }
+
+    private static StepView inherited(String name) {
+        return new StepView(name, SUCCEEDED, 0, "parent", null, null, null, null);
     }
 
     private static StepView routed(String name, String route) {
