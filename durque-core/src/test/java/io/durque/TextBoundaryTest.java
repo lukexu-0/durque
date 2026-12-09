@@ -13,6 +13,11 @@ class TextBoundaryTest {
                     .isInstanceOf(IllegalArgumentException.class);
             assertThatThrownBy(() -> StepResult.complete(bad))
                     .isInstanceOf(IllegalArgumentException.class);
+            assertThatThrownBy(() -> StepResult.routed(bad, "ok"))
+                    .isInstanceOf(IllegalArgumentException.class);
+            assertThatThrownBy(() ->
+                            Step.named("next", c -> StepResult.complete("ok")).when("before", bad))
+                    .isInstanceOf(IllegalArgumentException.class);
         }
         var request = new Submission("tenant", "flow", 0, "a\uD834\uDD1Eb", "");
         assertThat(request.key().codePointAt(1)).isEqualTo(0x1D11E);
