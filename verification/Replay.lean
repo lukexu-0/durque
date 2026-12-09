@@ -10,4 +10,9 @@ structure Ticket where
   phase : Nat
   tie : Int
   sequence : Nat
+
+def earlier (a b : Ticket) : Prop :=
+  a.time < b.time ∨ a.time = b.time ∧
+    (a.phase < b.phase ∨ a.phase = b.phase ∧
+      (a.tie < b.tie ∨ a.tie = b.tie ∧ a.sequence < b.sequence))
 end Durque.Replay
