@@ -12,7 +12,6 @@ import io.durque.Workflow;
 import io.durque.postgres.Durque;
 import io.durque.postgres.Lease;
 import java.math.BigDecimal;
-import java.sql.SQLException;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -110,32 +109,31 @@ class DispatchIT extends PostgresIT {
 
     @ParameterizedTest
     @ValueSource(doubles = {1e-25, 1e-10, 0.0001234567891234567})
-    void everyCommittedDebitPreservesExactFractionalProgress(double rate) throws SQLException {
+    void everyCommittedDebitPreservesExactFractionalProgress(double rate) {
         String name = "precise" + Long.toHexString(Double.doubleToLongBits(rate));
         Workflow flow = workflow(name, work().bucket(name));
         Durque engine = engine(flow);
         engine.configureBucket(name, new BucketPolicy(5, rate));
-        try (var c = dataSource.getConnection();
-                var read =
-                        c.prepareStatement(
-                                "SELECT tokens, updated_at FROM durque.buckets WHERE name = ?")) {
-            read.setString(1, name);
-            Instant first = null;
-            for (int spent = 1; spent <= 5; spent++) {
-                UUID id = submit(engine, name, flow, "key" + spent);
-                assertThat(take(engine).runId()).isEqualTo(id);
-                try (var row = read.executeQuery()) {
-                    assertThat(row.next()).isTrue();
-                    var now = row.getTimestamp(2).toInstant();
-                    if (first == null) {
-                        first = now;
-                    }
-                    var elapsed = BigDecimal.valueOf(Duration.between(first, now).toNanos(), 9);
-                    var earned = elapsed.multiply(BigDecimal.valueOf(rate));
-                    assertThat(row.getBigDecimal(1))
-                            .isEqualByComparingTo(BigDecimal.valueOf(5 - spent).add(earned));
-                }
+        record Balance(BigDecimal tokens, Instant at) {}
+        String query = "SELECT tokens, updated_at FROM durque.buckets WHERE name = ?";
+        Instant first = null;
+        for (int spent = 1; spent <= 5; spent++) {
+            UUID id = submit(engine, name, flow, "key" + spent);
+            assertThat(take(engine).runId()).isEqualTo(id);
+            var balance =
+                    jdbc.queryForObject(
+                            query,
+                            (row, _) ->
+                                    new Balance(
+                                            row.getBigDecimal(1), row.getTimestamp(2).toInstant()),
+                            name);
+            if (first == null) {
+                first = balance.at();
             }
+            var elapsed = BigDecimal.valueOf(Duration.between(first, balance.at()).toNanos(), 9);
+            var earned = elapsed.multiply(BigDecimal.valueOf(rate));
+            assertThat(balance.tokens())
+                    .isEqualByComparingTo(BigDecimal.valueOf(5 - spent).add(earned));
         }
     }
 
@@ -349,13 +347,9 @@ class DispatchIT extends PostgresIT {
         assertThat(take(engine).runId()).isEqualTo(waiting);
     }
 
-    private Instant databaseTime() throws SQLException {
-        try (var c = dataSource.getConnection();
-                var query = c.createStatement();
-                var row = query.executeQuery("SELECT clock_timestamp()")) {
-            row.next();
-            return row.getTimestamp(1).toInstant();
-        }
+    private Instant databaseTime() {
+        return jdbc.queryForObject("SELECT clock_timestamp()", java.sql.Timestamp.class)
+                .toInstant();
     }
 
     private void awaitDatabaseTime(Instant instant) {
