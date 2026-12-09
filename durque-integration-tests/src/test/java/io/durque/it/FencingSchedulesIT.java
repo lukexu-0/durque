@@ -4,7 +4,6 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.junit.jupiter.api.DynamicTest.dynamicTest;
 
 import io.durque.RunStatus;
-import io.durque.SqlEffect;
 import io.durque.Step;
 import io.durque.StepContext;
 import io.durque.StepResult;
@@ -13,7 +12,6 @@ import io.durque.Submission;
 import io.durque.Workflow;
 import io.durque.postgres.Durque;
 import io.durque.postgres.Lease;
-import java.sql.SQLException;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
@@ -45,7 +43,7 @@ class FencingSchedulesIT extends PostgresIT {
     private record Delivery(Lease lease, StepResult result) {}
 
     @TestFactory
-    List<DynamicTest> onlyTheFirstLiveCommitCanPublish() throws SQLException {
+    List<DynamicTest> onlyTheFirstLiveCommitCanPublish() {
         var step =
                 Step.named("publish", FencingSchedulesIT::publish)
                         .retry(2, Duration.ZERO)
@@ -53,11 +51,7 @@ class FencingSchedulesIT extends PostgresIT {
         var workflow = Workflow.builder("fencing", 1).step(step).build();
         var engine = new Durque(dataSource, List.of(workflow));
         // Deliberately no uniqueness constraint: even identical duplicate writes must be visible.
-        try (var connection = dataSource.getConnection();
-                var statement = connection.createStatement()) {
-            statement.execute(
-                    "CREATE TABLE publications(run_id uuid NOT NULL, fence bigint NOT NULL)");
-        }
+        jdbc.execute("CREATE TABLE publications(run_id uuid NOT NULL, fence bigint NOT NULL)");
 
         // Fix A's claim first by symmetry. Shuffle A's two remaining messages into B's three,
         // preserving each sender's order. A result can arrive again even after failure or expiry.
@@ -110,7 +104,7 @@ class FencingSchedulesIT extends PostgresIT {
             switch (event.operation()) {
                 case CLAIM -> {
                     if (overlap) {
-                        forceDue(HEDGE, run);
+                        assertThat(jdbc.update(HEDGE, run)).isOne();
                     } else {
                         engine.reconcile(2);
                     }
@@ -119,7 +113,7 @@ class FencingSchedulesIT extends PostgresIT {
                 }
                 case EXPIRE -> {
                     var lease = delivery.lease();
-                    forceDue(EXPIRE_ATTEMPT, run, lease.fence());
+                    assertThat(jdbc.update(EXPIRE_ATTEMPT, run, lease.fence())).isOne();
                     assertThat(engine.heartbeat(lease, LEASE)).isFalse();
                 }
                 case FAIL -> {
@@ -149,7 +143,9 @@ class FencingSchedulesIT extends PostgresIT {
         }
         var view = engine.find(run).orElseThrow();
         var step = view.steps().get("publish");
-        var writes = fences("SELECT fence FROM publications WHERE run_id = ?", run);
+        var writes =
+                jdbc.queryForList(
+                        "SELECT fence FROM publications WHERE run_id = ?", Long.class, run);
         if (winner == null) {
             assertThat(view.status()).isEqualTo(RunStatus.FAILED);
             assertThat(step.status()).isEqualTo(StepStatus.FAILED);
@@ -161,7 +157,7 @@ class FencingSchedulesIT extends PostgresIT {
             assertThat(writes).containsExactly(winner.fence());
         }
         var active = "SELECT fence FROM durque.attempts WHERE run_id = ? AND status = 'ACTIVE'";
-        assertThat(fences(active, run)).isEmpty();
+        assertThat(jdbc.queryForList(active, Long.class, run)).isEmpty();
         assertThat(engine.claim("probe", LEASE)).isEmpty();
     }
 
@@ -187,39 +183,16 @@ class FencingSchedulesIT extends PostgresIT {
             """;
 
     private static StepResult publish(StepContext context) {
+        var run = context.runId();
+        long fence = context.fence();
         var insert = "INSERT INTO publications(run_id, fence) VALUES (?, ?)";
-        return StepResult.complete(Long.toString(context.fence()))
-                .withEffect(writeOne(insert, context.runId(), context.fence()));
-    }
-
-    private static SqlEffect writeOne(String sql, Object... args) {
-        return connection -> {
-            try (var update = connection.prepareStatement(sql)) {
-                for (int i = 0; i < args.length; i++) {
-                    update.setObject(i + 1, args[i]);
-                }
-                assertThat(update.executeUpdate()).isOne();
-            }
-        };
-    }
-
-    private void forceDue(String sql, Object... args) throws SQLException {
-        try (var connection = dataSource.getConnection()) {
-            writeOne(sql, args).apply(connection);
-        }
-    }
-
-    private List<Long> fences(String query, UUID run) throws SQLException {
-        try (var connection = dataSource.getConnection();
-                var select = connection.prepareStatement(query)) {
-            select.setObject(1, run);
-            try (var rows = select.executeQuery()) {
-                var fences = new ArrayList<Long>();
-                while (rows.next()) {
-                    fences.add(rows.getLong(1));
-                }
-                return fences;
-            }
-        }
+        return StepResult.complete(Long.toString(fence))
+                .withEffect(connection -> {
+                    try (var statement = connection.prepareStatement(insert)) {
+                        statement.setObject(1, run);
+                        statement.setLong(2, fence);
+                        assertThat(statement.executeUpdate()).isOne();
+                    }
+                });
     }
 }
