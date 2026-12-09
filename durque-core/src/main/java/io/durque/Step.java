@@ -147,9 +147,7 @@ public final class Step {
          */
         public Builder when(String predecessor, String route) {
             Workflow.requireName(predecessor);
-            if (route == null || route.isBlank() || route.indexOf('\0') >= 0) {
-                throw new IllegalArgumentException("route must be nonblank and contain no NUL");
-            }
+            StepResult.validateRoute(route);
             String existing = conditions.putIfAbsent(predecessor, route);
             if (existing != null && !existing.equals(route)) {
                 throw new IllegalArgumentException("conflicting routes for " + predecessor);
