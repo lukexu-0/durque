@@ -12,6 +12,7 @@ import io.durque.StepResult;
 import io.durque.Submission;
 import io.durque.Workflow;
 import io.durque.postgres.Durque;
+import io.durque.postgres.Lease;
 import java.sql.Statement;
 import java.time.Duration;
 import java.util.List;
@@ -41,12 +42,12 @@ class PostLockIT extends PostgresIT {
                                         .retry(1, Duration.ZERO))
                         .build();
         var engine = new Durque(dataSource, List.of(workflow));
+        jdbc.execute("TRUNCATE durque.tenants, durque.definitions CASCADE");
         var entered = new AtomicBoolean();
         SqlEffect effect = c -> entered.set(true);
         try (var executor = Executors.newVirtualThreadPerTaskExecutor();
                 var blocker = dataSource.getConnection();
                 var sql = blocker.createStatement()) {
-            sql.execute("TRUNCATE durque.tenants, durque.definitions CASCADE");
             var id = engine.submit(new Submission("posts", "postLock", 1, write.name(), ""));
             var lease = engine.claim("writer", Duration.ofSeconds(1)).orElseThrow();
             assertThat(lease.runId()).isEqualTo(id);
@@ -59,31 +60,7 @@ class PostLockIT extends PostgresIT {
                 assertThat(row.next()).isTrue();
                 assertThat(row.getLong(1)).isEqualTo(lease.fence());
             }
-            var pending =
-                    executor.submit(() -> {
-                        switch (write) {
-                            case COMPLETE ->
-                                    assertThat(
-                                                    engine.complete(
-                                                            lease,
-                                                            StepResult.complete("stale")
-                                                                    .withEffect(effect)))
-                                            .isFalse();
-                            case CHECKPOINT ->
-                                    assertThatThrownBy(
-                                                    () -> engine.checkpoint(lease, "stale", effect))
-                                            .isInstanceOf(LostLeaseException.class);
-                            case FAIL ->
-                                    assertThat(
-                                                    engine.fail(
-                                                            lease,
-                                                            new IllegalStateException("late")))
-                                            .isFalse();
-                            case HEARTBEAT ->
-                                    assertThat(engine.heartbeat(lease, Duration.ofMinutes(1)))
-                                            .isFalse();
-                        }
-                    });
+            var pending = executor.submit(() -> assertRejected(write, engine, lease, effect));
             // Prove the writer was already blocked while live, and stayed blocked through expiry.
             awaitBlockedWriter(sql, false);
             awaitBlockedWriter(sql, true);
@@ -92,6 +69,22 @@ class PostLockIT extends PostgresIT {
             assertThat(entered).isFalse();
             assertThat(engine.find(id)).contains(before);
             assertThat(engine.reconcile(1)).isOne();
+        }
+    }
+
+    private static void assertRejected(Write write, Durque engine, Lease lease, SqlEffect effect) {
+        switch (write) {
+            case COMPLETE ->
+                    assertThat(
+                                    engine.complete(
+                                            lease, StepResult.complete("stale").withEffect(effect)))
+                            .isFalse();
+            case CHECKPOINT ->
+                    assertThatThrownBy(() -> engine.checkpoint(lease, "stale", effect))
+                            .isInstanceOf(LostLeaseException.class);
+            case FAIL ->
+                    assertThat(engine.fail(lease, new IllegalStateException("late"))).isFalse();
+            case HEARTBEAT -> assertThat(engine.heartbeat(lease, Duration.ofMinutes(1))).isFalse();
         }
     }
 
