@@ -29,7 +29,6 @@ import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
-import org.springframework.jdbc.core.JdbcTemplate;
 
 @Execution(ExecutionMode.SAME_THREAD)
 class DeadlineIT extends PostgresIT {
@@ -37,8 +36,7 @@ class DeadlineIT extends PostgresIT {
 
     @AfterEach
     void resetQueues() {
-        new JdbcTemplate(dataSource)
-                .execute("TRUNCATE durque.tenants, durque.buckets, durque.definitions CASCADE");
+        jdbc.execute("TRUNCATE durque.tenants, durque.buckets, durque.definitions CASCADE");
     }
 
     @ParameterizedTest
@@ -51,11 +49,10 @@ class DeadlineIT extends PostgresIT {
         var id = submit(engine, flow, "manual");
         var raw = engine.claim("manual", ttl).orElseThrow();
         var start =
-                new JdbcTemplate(dataSource)
-                        .queryForObject(
-                                "SELECT started_at FROM durque.attempts WHERE fence = ?",
-                                Timestamp.class,
-                                raw.fence());
+                jdbc.queryForObject(
+                        "SELECT started_at FROM durque.attempts WHERE fence = ?",
+                        Timestamp.class,
+                        raw.fence());
         assertThat(Duration.between(start.toInstant(), raw.expiresAt())).isEqualTo(config.lease());
         assertThat(engine.complete(raw, StepResult.complete("manual"))).isTrue();
         try (var worker = engine.start(config)) {
@@ -191,18 +188,15 @@ class DeadlineIT extends PostgresIT {
 
     private void balance(Durque engine, String bucket, double rate, double tokens, Instant at) {
         engine.configureBucket(bucket, new BucketPolicy(1, rate));
-        new JdbcTemplate(dataSource)
-                .update(
-                        "UPDATE durque.buckets SET tokens = ?, updated_at = ? WHERE name = ?",
-                        tokens,
-                        Timestamp.from(at),
-                        bucket);
+        jdbc.update(
+                "UPDATE durque.buckets SET tokens = ?, updated_at = ? WHERE name = ?",
+                tokens,
+                Timestamp.from(at),
+                bucket);
     }
 
     private void expireAll() {
-        new JdbcTemplate(dataSource)
-                .update(
-                        "UPDATE durque.attempts SET expires_at = started_at WHERE status = 'ACTIVE'");
+        jdbc.update("UPDATE durque.attempts SET expires_at = started_at WHERE status = 'ACTIVE'");
     }
 
     private static Instant due(Durque engine, UUID id) {
