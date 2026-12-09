@@ -18,4 +18,14 @@ def earlier (a b : Ticket) : Prop :=
 
 theorem tieBreak (a b : Ticket) (different : a ≠ b) : earlier a b ∨ earlier b a := by
   cases a; cases b; simp [earlier] at *; omega
+
+variable {S : Type} (queued : S → Ticket → Prop) (fire : S → Ticket → S) (cut : Nat)
+
+-- Finite advance through the cutoff. A newly created equal-time event is part of the
+-- same advance. At every step it is the CURRENT queue, not an initial sorted list.
+inductive Drain : S → List Ticket → S → Prop where
+  | stop {s} (empty : ∀ t, queued s t → cut < t.time) : Drain s [] s
+  | take {s t rest last} (present : queued s t) (due : t.time ≤ cut)
+      (first : ∀ u, queued s u → ¬ earlier u t)
+      (tail : Drain (fire s t) rest last) : Drain s (t :: rest) last
 end Durque.Replay
