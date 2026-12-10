@@ -20,4 +20,8 @@ public final class TenantRuns {
         this.tenant = tenant;
         this.published = published;
     }
+
+    public Optional<RunView> find(UUID id) {
+        return Db.read(source, c -> Runs.find(c, id, tenant));
+    }
 }
