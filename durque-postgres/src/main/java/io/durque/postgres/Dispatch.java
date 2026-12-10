@@ -7,6 +7,7 @@ import java.sql.Connection;
 import java.sql.SQLException;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.NoSuchElementException;
 import java.util.Optional;
 
 final class Dispatch {
@@ -24,6 +25,14 @@ final class Dispatch {
                 name,
                 policy.weight(),
                 policy.maxInFlight());
+    }
+
+    static void pause(Connection c, String tenant, boolean paused) throws SQLException {
+        // This update serializes with the tenant turn lock, not with individual runs.
+        if (Db.update(c, "UPDATE durque.tenants SET paused = ? WHERE name = ?", paused, tenant)
+                == 0) {
+            throw new NoSuchElementException("Unknown tenant");
+        }
     }
 
     static void bucket(Connection c, String name, BucketPolicy policy) throws SQLException {
