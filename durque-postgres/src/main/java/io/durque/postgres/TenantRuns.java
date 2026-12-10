@@ -40,4 +40,17 @@ public final class TenantRuns {
         }
         return Db.read(source, c -> Runs.history(c, id, tenant, after, limit));
     }
+
+    /** Authorize the source revision before resolving the new key in the same transaction. */
+    public UUID fork(UUID id, long revision, String newKey) {
+        UUID child =
+                Db.tx(
+                        source,
+                        c -> {
+                            var parent = Runs.at(c, id, revision, tenant);
+                            return Submissions.fork(c, catalog, parent, newKey);
+                        });
+        published.run();
+        return child;
+    }
 }
