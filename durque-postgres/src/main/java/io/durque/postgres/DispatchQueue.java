@@ -20,7 +20,7 @@ final class DispatchQueue {
     // Also checked in a fresh snapshot after reserving the tenant. Stop reading at the quota.
     static final String CAPACITY =
             """
-            AND NOT EXISTS (
+            AND NOT t.paused AND NOT EXISTS (
                 SELECT FROM durque.attempts a WHERE a.tenant = t.name AND a.status = 'ACTIVE'
                   AND a.expires_at > (SELECT tick FROM moment) OFFSET (t.max_in_flight - 1))
             """;
@@ -79,9 +79,9 @@ final class DispatchQueue {
                            CASE WHEN locked.weight IS NULL THEN EXISTS (
                                SELECT FROM durque.tenants t WHERE t.name = h.tenant AND t.xmin = h.stamp
                                FOR SHARE SKIP LOCKED
-                           ) END AS renewing
+                           ) ELSE locked.paused END AS bypass
                     FROM heads h LEFT JOIN LATERAL (
-                        SELECT weight, deficit FROM durque.tenants WHERE name = h.tenant AND turn = h.turn
+                        SELECT weight, deficit, paused FROM durque.tenants WHERE name = h.tenant AND turn = h.turn
                         FOR NO KEY UPDATE SKIP LOCKED
                     ) locked ON true ORDER BY h.turn
                     """;
@@ -155,8 +155,9 @@ final class DispatchQueue {
                         after = rows.getLong("turn");
                         scanned++;
                         // SHARE succeeds against another renewal, but not against a dispatcher.
-                        // Bypass the former without charging it (or blocking unrelated tenants).
-                        if (rows.getBoolean("renewing")) {
+                        // The locked version can also have been paused since the heads snapshot.
+                        // Neither case may earn credit, spend a token or stall another tenant.
+                        if (rows.getBoolean("bypass")) {
                             continue;
                         }
                         // An unmatched lateral lock has no weight. Never fund a partial round.
