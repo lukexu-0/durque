@@ -30,6 +30,8 @@ final class Wakeups {
                 ), jobs AS NOT MATERIALIZED (
                     SELECT r.tenant, s.bucket, coalesce(s.due_at, s.hedge_at) AS due
                     FROM durque.steps s JOIN supported r ON r.id = s.run_id
+                    -- Gate admissions here, not in supported: lease expiry still needs recovery.
+                    JOIN durque.tenants t ON t.name = r.tenant AND NOT t.paused
                     WHERE s.status IN ('READY', 'COMPENSATION_READY')
                        OR (s.status = 'RUNNING' AND s.hedge_at IS NOT NULL AND EXISTS (
                             SELECT FROM durque.attempts a
