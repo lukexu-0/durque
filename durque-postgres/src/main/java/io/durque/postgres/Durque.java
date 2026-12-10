@@ -4,6 +4,7 @@ import io.durque.BucketPolicy;
 import io.durque.HistoryEntry;
 import io.durque.RunView;
 import io.durque.SqlEffect;
+import io.durque.StepContext;
 import io.durque.StepResult;
 import io.durque.Submission;
 import io.durque.TenantPolicy;
@@ -67,6 +68,11 @@ public final class Durque {
         }
     }
 
+    /** Restrict reads and forks to a single tenant selected by a trusted caller. */
+    public TenantRuns tenant(String tenant) {
+        return new TenantRuns(source, catalog, tenant, this::signal);
+    }
+
     public Optional<RunView> find(UUID id) {
         return Db.read(source, c -> Runs.find(c, id));
     }
@@ -89,18 +95,39 @@ public final class Durque {
     private UUID published(UUID id) {
         // An in-process hint only after our own COMMIT. Polling remains authoritative for
         // caller-owned transactions, other JVMs and missed signals.
-        idleWorkers.forEach(Semaphore::release);
+        signal();
         return id;
+    }
+
+    /** Wake idle local workers after a caller-managed commit. Never grants execution authority. */
+    public void signal() {
+        idleWorkers.forEach(Semaphore::release);
+    }
+
+    /** Stop or resume new admissions without invalidating leases already held by this tenant. */
+    public void pauseTenant(String tenant, boolean paused) {
+        Text.identifier(tenant, "tenant");
+        Db.write(source, c -> Dispatch.pause(c, tenant, paused));
+        if (!paused) {
+            signal();
+        }
+    }
+
+    /** Database-wide queue state. No run identifiers or user payloads are exposed. */
+    public QueueSnapshot queueSnapshot() {
+        return Db.read(source, QueueSnapshot::read);
     }
 
     public void configureTenant(String name, TenantPolicy policy) {
         Text.identifier(name, "tenant");
         Db.write(source, c -> Dispatch.tenant(c, name, policy));
+        signal();
     }
 
     public void configureBucket(String name, BucketPolicy policy) {
         Text.identifier(name, "bucket");
         Db.write(source, c -> Dispatch.bucket(c, name, policy));
+        signal();
     }
 
     public Worker start(WorkerConfig config) {
@@ -143,16 +170,24 @@ public final class Durque {
 
     /** Execute action code without holding a connection, run lock, or database transaction. */
     public StepResult invoke(Lease lease) throws Exception {
+        return invoke(lease, context(lease));
+    }
+
+    StepContext context(Lease lease) {
         var workflow = catalog.require(lease.workflow(), lease.version());
-        var context =
-                Db.read(
-                        source,
-                        c ->
-                                Attempts.context(
-                                        c,
-                                        workflow,
-                                        lease,
-                                        (progress, effect) -> checkpoint(lease, progress, effect)));
+        return Db.read(
+                source,
+                c ->
+                        Attempts.context(
+                                c,
+                                workflow,
+                                lease,
+                                (progress, effect) -> checkpoint(lease, progress, effect)));
+    }
+
+    // The worker checks its local watchdog between loading inputs and running the action.
+    StepResult invoke(Lease lease, StepContext context) throws Exception {
+        var workflow = catalog.require(lease.workflow(), lease.version());
         var step = workflow.step(lease.step());
         var action = lease.compensating() ? step.compensation() : step.action();
         return Objects.requireNonNull(action.run(context), "Action returned null");
