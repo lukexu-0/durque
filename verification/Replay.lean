@@ -50,4 +50,19 @@ theorem deterministic {start a b xs ys}
       subst u
       obtain ⟨rfl, rfl⟩ := ih more
       exact ⟨rfl, rfl⟩
+
+-- Simulation.linkChanged collapses healthy pulses. A partition at a tick prevents
+-- that tick's renewal: the chosen pulse must be strictly before the fault.
+theorem lastPulse (elapsed period : Nat) (away : 0 < elapsed) (ticks : 0 < period) :
+    let n := (elapsed - 1) / period
+    n * period < elapsed ∧ elapsed ≤ (n + 1) * period := by
+  have lo := Nat.div_mul_le_self (elapsed - 1) period
+  have hi : elapsed - 1 < ((elapsed - 1) / period + 1) * period :=
+    (Nat.div_lt_iff_lt_mul ticks).mp (Nat.lt_succ_self _)
+  dsimp only
+  omega
+
+#print axioms tieBreak
+#print axioms deterministic
+#print axioms lastPulse
 end Durque.Replay
