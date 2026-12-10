@@ -24,4 +24,8 @@ public final class TenantRuns {
     public Optional<RunView> find(UUID id) {
         return Db.read(source, c -> Runs.find(c, id, tenant));
     }
+
+    public RunView at(UUID id, long revision) {
+        return Db.read(source, c -> Runs.at(c, id, revision, tenant));
+    }
 }
