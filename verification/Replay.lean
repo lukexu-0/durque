@@ -28,4 +28,26 @@ inductive Drain : S → List Ticket → S → Prop where
   | take {s t rest last} (present : queued s t) (due : t.time ≤ cut)
       (first : ∀ u, queued s u → ¬ earlier u t)
       (tail : Drain (fire s t) rest last) : Drain s (t :: rest) last
+
+-- For fixed handlers and initial state there is only one delivered trace and final
+-- state. This does not assume a fixed event count or a predetermined fault order.
+theorem deterministic {start a b xs ys}
+    (p : Drain queued fire cut start xs a) (q : Drain queued fire cut start ys b) :
+    xs = ys ∧ a = b := by
+  induction p generalizing ys b with
+  | stop empty =>
+    cases q with
+    | stop => exact ⟨rfl, rfl⟩
+    | take present due => exact False.elim (Nat.not_lt_of_ge due (empty _ present))
+  | @take s t rest last present due first tail ih =>
+    cases q with
+    | stop empty => exact False.elim (Nat.not_lt_of_ge due (empty _ present))
+    | @take _ u _ _ member _ least more =>
+      have eq : t = u := by
+        apply Classical.byContradiction
+        intro h
+        exact (tieBreak t u h).elim (least _ present) (first _ member)
+      subst u
+      obtain ⟨rfl, rfl⟩ := ih more
+      exact ⟨rfl, rfl⟩
 end Durque.Replay
