@@ -28,4 +28,16 @@ public final class TenantRuns {
     public RunView at(UUID id, long revision) {
         return Db.read(source, c -> Runs.at(c, id, revision, tenant));
     }
+
+    /** Read up to 500 revisions strictly after the cursor, starting at zero for the first page. */
+    public HistoryPage history(UUID id, long after, int limit) {
+        if (after < 0 || after == Long.MAX_VALUE) {
+            throw new IllegalArgumentException(
+                    "after must be nonnegative and allow a next revision");
+        }
+        if (limit < 1 || limit > 500) {
+            throw new IllegalArgumentException("limit must be between 1 and 500");
+        }
+        return Db.read(source, c -> Runs.history(c, id, tenant, after, limit));
+    }
 }
