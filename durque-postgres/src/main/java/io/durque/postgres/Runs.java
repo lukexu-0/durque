@@ -10,6 +10,7 @@ import io.durque.Workflow;
 import java.sql.Connection;
 import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -21,24 +22,37 @@ import java.util.UUID;
 final class Runs {
     private Runs() {}
 
+    private static final String FIND = "SELECT * FROM durque.runs r WHERE r.id = ?";
+    private static final String AT =
+            """
+            SELECT r.id, r.tenant, r.workflow, r.version, r.request_key, r.input, r.parent_id,
+                   r.parent_revision, r.created_at, h.revision, h.status, h.at AS updated_at
+            FROM durque.history h JOIN durque.runs r ON r.id = h.run_id
+            WHERE h.run_id = ? AND h.revision = ?
+            """;
+    private static final String OWNED = " AND r.tenant = ?";
+
     static Optional<RunView> find(Connection c, UUID id) throws SQLException {
-        return Db.one(c, "SELECT * FROM durque.runs WHERE id = ?", row -> view(c, row), id);
+        return Db.one(c, FIND, row -> view(c, row), id);
+    }
+
+    static Optional<RunView> find(Connection c, UUID id, String tenant) throws SQLException {
+        return Db.one(c, FIND + OWNED, row -> view(c, row), id, tenant);
     }
 
     static RunView at(Connection c, UUID id, long revision) throws SQLException {
-        return Db.one(
-                        c,
-                        """
-                        SELECT r.id, r.tenant, r.workflow, r.version, r.request_key, r.input, r.parent_id,
-                               r.parent_revision, r.created_at, h.revision, h.status, h.at AS updated_at
-                        FROM durque.history h JOIN durque.runs r ON r.id = h.run_id
-                        WHERE h.run_id = ? AND h.revision = ?
-                        """,
-                        row -> view(c, row),
-                        id,
-                        revision)
+        return Db.one(c, AT, row -> view(c, row), id, revision)
                 .orElseThrow(() ->
                         new NoSuchElementException("Unknown revision: " + id + "@" + revision));
+    }
+
+    static RunView at(Connection c, UUID id, long revision, String tenant) throws SQLException {
+        return Db.one(c, AT + OWNED, row -> view(c, row), id, revision, tenant)
+                .orElseThrow(Runs::notFound);
+    }
+
+    private static NoSuchElementException notFound() {
+        return new NoSuchElementException("Unknown run or revision");
     }
 
     static List<HistoryEntry> history(Connection c, UUID id) throws SQLException {
@@ -49,18 +63,61 @@ final class Runs {
                         SELECT revision, at, event, step, detail FROM durque.history
                         WHERE run_id = ? ORDER BY revision
                         """,
-                        row ->
-                                new HistoryEntry(
-                                        row.getLong("revision"),
-                                        Db.instant(row, "at"),
-                                        row.getString("event"),
-                                        row.getString("step"),
-                                        row.getString("detail")),
+                        Runs::entry,
                         id);
         if (entries.isEmpty()) {
             throw new NoSuchElementException("Unknown run: " + id);
         }
         return entries;
+    }
+
+    static HistoryPage history(Connection c, UUID id, String tenant, long after, int limit)
+            throws SQLException {
+        // Seek in (run_id, revision) only for the owner. The left join preserves an exhausted
+        // run as a single null row, distinct from an absent or inaccessible run.
+        return Db.query(
+                c,
+                """
+                SELECT h.* FROM durque.runs r
+                LEFT JOIN LATERAL (
+                    SELECT revision, at, event, step, detail FROM durque.history
+                    WHERE run_id = r.id AND revision > ?
+                    ORDER BY revision LIMIT ?
+                ) h ON true
+                WHERE r.id = ? AND r.tenant = ?
+                ORDER BY h.revision
+                """,
+                rows -> page(rows, limit),
+                after,
+                limit + 1,
+                id,
+                tenant);
+    }
+
+    private static HistoryPage page(ResultSet rows, int limit) throws SQLException {
+        if (!rows.next()) {
+            throw notFound();
+        }
+        if (rows.getObject("revision") == null) {
+            return new HistoryPage(List.of(), null);
+        }
+        var entries = new ArrayList<HistoryEntry>();
+        do {
+            if (entries.size() == limit) {
+                return new HistoryPage(entries, entries.getLast().revision());
+            }
+            entries.add(entry(rows));
+        } while (rows.next());
+        return new HistoryPage(entries, null);
+    }
+
+    private static HistoryEntry entry(ResultSet row) throws SQLException {
+        return new HistoryEntry(
+                row.getLong("revision"),
+                Db.instant(row, "at"),
+                row.getString("event"),
+                row.getString("step"),
+                row.getString("detail"));
     }
 
     private static RunView view(Connection c, ResultSet header) throws SQLException {
