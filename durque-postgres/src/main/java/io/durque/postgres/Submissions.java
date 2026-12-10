@@ -17,7 +17,11 @@ final class Submissions {
 
     static UUID fork(Connection c, Catalog catalog, UUID id, long revision, String key)
             throws SQLException {
-        RunView source = Runs.at(c, id, revision);
+        return fork(c, catalog, Runs.at(c, id, revision), key);
+    }
+
+    static UUID fork(Connection c, Catalog catalog, RunView source, String key)
+            throws SQLException {
         if (source.status() != RunStatus.RUNNING && source.status() != RunStatus.SUCCEEDED) {
             throw new IllegalArgumentException("Fork a revision before failure or compensation");
         }
