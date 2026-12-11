@@ -52,4 +52,8 @@ class TenantPauseIT extends PostgresIT {
                         pids -> !pids.isEmpty())
                 .getFirst();
     }
+
+    private Durque engine(Workflow... flows) {
+        return new Durque(dataSource, List.of(flows));
+    }
 }
