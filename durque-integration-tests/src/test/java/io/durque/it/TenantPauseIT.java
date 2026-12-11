@@ -60,4 +60,8 @@ class TenantPauseIT extends PostgresIT {
     private static Step.Builder work() {
         return Step.named("work", ctx -> StepResult.complete(ctx.input()));
     }
+
+    private static Workflow workflow(String name, Step.Builder step) {
+        return Workflow.builder(name, 1).step(step).build();
+    }
 }
