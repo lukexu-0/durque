@@ -56,4 +56,8 @@ class TenantPauseIT extends PostgresIT {
     private Durque engine(Workflow... flows) {
         return new Durque(dataSource, List.of(flows));
     }
+
+    private static Step.Builder work() {
+        return Step.named("work", ctx -> StepResult.complete(ctx.input()));
+    }
 }
