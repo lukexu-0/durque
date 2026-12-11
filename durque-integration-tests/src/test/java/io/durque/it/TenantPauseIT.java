@@ -62,6 +62,31 @@ class TenantPauseIT extends PostgresIT {
         assertThat(take(engine).runId()).isEqualTo(waiting);
     }
 
+    @Test
+    void pausingHidesDelayedWorkAndForeignQuotaWakeupsButPreservesTheOriginalDueTime() {
+        var live = workflow("live", work());
+        var delayed = workflow("later", work().delay(Duration.ofHours(1)));
+        var owner = engine(live);
+        var scheduler = engine(delayed);
+        owner.configureTenant("gold", new TenantPolicy(1, 1));
+        submit(owner, "gold", live, "running");
+        var lease = take(owner);
+        var id = submit(scheduler, "gold", delayed, "later");
+        var due = scheduler.find(id).orElseThrow().steps().get("work").dueAt();
+        assertThat(scheduler.nextDeadline()).contains(lease.expiresAt());
+
+        owner.pauseTenant("gold", true);
+        assertThat(scheduler.nextDeadline()).isEmpty();
+        assertThat(owner.nextDeadline()).contains(lease.expiresAt());
+        assertThat(owner.heartbeat(lease, LEASE.plusMinutes(1))).isTrue();
+        assertThat(owner.nextDeadline().orElseThrow()).isAfter(lease.expiresAt());
+        assertThat(owner.complete(lease, StepResult.complete("done"))).isTrue();
+        assertThat(scheduler.nextDeadline()).isEmpty();
+        scheduler.pauseTenant("gold", false);
+        assertThat(scheduler.nextDeadline()).contains(due);
+        assertThat(scheduler.claim("early", LEASE)).isEmpty();
+    }
+
     private int waitingOn(int blocker) {
         return await().atMost(5, SECONDS)
                 .pollDelay(Duration.ZERO)
