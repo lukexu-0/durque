@@ -33,4 +33,9 @@ import org.postgresql.PGConnection;
 @Execution(ExecutionMode.SAME_THREAD)
 class TenantPauseIT extends PostgresIT {
     private static final Duration LEASE = Duration.ofMinutes(2);
+
+    @AfterEach
+    void resetQueues() {
+        jdbc.execute("TRUNCATE durque.tenants, durque.buckets, durque.definitions CASCADE");
+    }
 }
