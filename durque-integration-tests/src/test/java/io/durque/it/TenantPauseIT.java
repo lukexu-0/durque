@@ -64,4 +64,8 @@ class TenantPauseIT extends PostgresIT {
     private static Workflow workflow(String name, Step.Builder step) {
         return Workflow.builder(name, 1).step(step).build();
     }
+
+    private static UUID submit(Durque engine, String tenant, Workflow flow, String key) {
+        return engine.submit(new Submission(tenant, flow.name(), flow.version(), key, key));
+    }
 }
