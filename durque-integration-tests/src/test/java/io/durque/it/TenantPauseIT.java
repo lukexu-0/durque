@@ -38,4 +38,18 @@ class TenantPauseIT extends PostgresIT {
     void resetQueues() {
         jdbc.execute("TRUNCATE durque.tenants, durque.buckets, durque.definitions CASCADE");
     }
+
+    private int waitingOn(int blocker) {
+        return await().atMost(5, SECONDS)
+                .pollDelay(Duration.ZERO)
+                .pollInterval(Duration.ofMillis(10))
+                .until(
+                        () ->
+                                jdbc.queryForList(
+                                        "SELECT pid FROM pg_locks WHERE NOT granted AND ? = ANY(pg_blocking_pids(pid))",
+                                        Integer.class,
+                                        blocker),
+                        pids -> !pids.isEmpty())
+                .getFirst();
+    }
 }
