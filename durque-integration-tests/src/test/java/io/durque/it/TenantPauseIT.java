@@ -39,6 +39,29 @@ class TenantPauseIT extends PostgresIT {
         jdbc.execute("TRUNCATE durque.tenants, durque.buckets, durque.definitions CASCADE");
     }
 
+    @Test
+    void aPausedQueueKeepsItsPartialTurnWithoutEarningAnySkippedRounds() {
+        var regular = workflow("regular", work().cost(2));
+        var heavy = workflow("heavy", work().cost(5));
+        var light = workflow("light", work());
+        var engine = engine(regular, heavy, light);
+        engine.configureTenant("gold", new TenantPolicy(3, 10));
+        engine.configureTenant("silver", new TenantPolicy(1, 10));
+        submit(engine, "gold", regular, "first");
+        var first = take(engine);
+        var waiting = submit(engine, "gold", regular, "next");
+        engine.pauseTenant("gold", true);
+        assertThat(engine.complete(first, StepResult.complete("done"))).isTrue();
+        var expensive = submit(engine, "silver", heavy, "expensive");
+        assertThat(take(engine).runId()).isEqualTo(expensive);
+
+        // Gold has one credit left, not a fresh quantum or a share of Silver's five rounds.
+        var cheap = submit(engine, "silver", light, "cheap");
+        engine.pauseTenant("gold", false);
+        assertThat(take(engine).runId()).isEqualTo(cheap);
+        assertThat(take(engine).runId()).isEqualTo(waiting);
+    }
+
     private int waitingOn(int blocker) {
         return await().atMost(5, SECONDS)
                 .pollDelay(Duration.ZERO)
