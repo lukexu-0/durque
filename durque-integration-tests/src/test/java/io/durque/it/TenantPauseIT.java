@@ -87,6 +87,30 @@ class TenantPauseIT extends PostgresIT {
         assertThat(scheduler.claim("early", LEASE)).isEmpty();
     }
 
+    @Test
+    void aDueHedgeWaitsForResumeAndCanWinDuringAnotherPause() {
+        var flow = workflow("slow", work().speculateAfter(Duration.ofMillis(1)));
+        var engine = engine(flow);
+        submit(engine, "gold", flow, "slow");
+        var primary = take(engine);
+        engine.pauseTenant("gold", true);
+        var hedgeAt = Timestamp.from(primary.expiresAt().minus(LEASE).plusMillis(1));
+        await().atMost(5, SECONDS)
+                .pollDelay(Duration.ZERO)
+                .until(() ->
+                        jdbc.queryForObject(
+                                "SELECT clock_timestamp() >= ?", Boolean.class, hedgeAt));
+        assertThat(engine.nextDeadline()).contains(primary.expiresAt());
+        assertThat(engine.claim("hedge", LEASE)).isEmpty();
+        engine.pauseTenant("gold", false);
+        var hedge = take(engine);
+        assertThat(hedge.speculative()).isTrue();
+        engine.pauseTenant("gold", true);
+        assertThat(engine.complete(hedge, StepResult.complete("won"))).isTrue();
+        assertThat(engine.heartbeat(primary, LEASE)).isFalse();
+        assertThat(engine.nextDeadline()).isEmpty();
+    }
+
     private int waitingOn(int blocker) {
         return await().atMost(5, SECONDS)
                 .pollDelay(Duration.ZERO)
