@@ -130,6 +130,33 @@ class TenantPauseIT extends PostgresIT {
         assertThat(retry.fence()).isGreaterThan(abandoned.fence());
     }
 
+    @Test
+    void failureCanPlanCompensationButCannotDispatchItUntilResume() {
+        var flow =
+                Workflow.builder("booking", 1)
+                        .step(work().compensate(_ -> StepResult.complete("released")))
+                        .step(
+                                Step.named("charge", _ -> StepResult.complete("paid"))
+                                        .after("work")
+                                        .retry(1, Duration.ZERO))
+                        .build();
+        var engine = engine(flow);
+        var id = submit(engine, "gold", flow, "trip");
+        assertThat(engine.complete(take(engine), StepResult.complete("reserved"))).isTrue();
+        var charge = take(engine);
+        engine.pauseTenant("gold", true);
+        assertThat(engine.fail(charge, new IllegalStateException("declined"))).isTrue();
+        assertThat(engine.find(id).orElseThrow().status()).isEqualTo(RunStatus.COMPENSATING);
+        assertThat(engine.claim("undo", LEASE)).isEmpty();
+        assertThat(engine.nextDeadline()).isEmpty();
+        engine.pauseTenant("gold", false);
+        var undo = take(engine);
+        assertThat(undo.compensating()).isTrue();
+        engine.pauseTenant("gold", true);
+        assertThat(engine.complete(undo, StepResult.complete("released"))).isTrue();
+        assertThat(engine.find(id).orElseThrow().status()).isEqualTo(RunStatus.COMPENSATED);
+    }
+
     private int waitingOn(int blocker) {
         return await().atMost(5, SECONDS)
                 .pollDelay(Duration.ZERO)
