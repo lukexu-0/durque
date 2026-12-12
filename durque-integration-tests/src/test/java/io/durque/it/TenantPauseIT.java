@@ -111,6 +111,25 @@ class TenantPauseIT extends PostgresIT {
         assertThat(engine.nextDeadline()).isEmpty();
     }
 
+    @Test
+    void abandonedLeasesAreStillReconciledButRetriesWaitForResume() {
+        var flow = workflow("retry", work().retry(2, Duration.ZERO));
+        var engine = engine(flow);
+        var id = submit(engine, "gold", flow, "lost");
+        var abandoned = engine.claim("gone", Duration.ofMillis(1)).orElseThrow();
+        engine.pauseTenant("gold", true);
+        assertThat(engine.nextDeadline()).contains(abandoned.expiresAt());
+        await().atMost(5, SECONDS).pollDelay(Duration.ZERO).until(() -> engine.reconcile(1) == 1);
+        assertThat(engine.find(id).orElseThrow().steps().get("work").status())
+                .isEqualTo(StepStatus.READY);
+        assertThat(engine.nextDeadline()).isEmpty();
+        assertThat(engine.claim("blocked", LEASE)).isEmpty();
+        engine.pauseTenant("gold", false);
+        var retry = take(engine);
+        assertThat(retry.attempt()).isEqualTo(2);
+        assertThat(retry.fence()).isGreaterThan(abandoned.fence());
+    }
+
     private int waitingOn(int blocker) {
         return await().atMost(5, SECONDS)
                 .pollDelay(Duration.ZERO)
