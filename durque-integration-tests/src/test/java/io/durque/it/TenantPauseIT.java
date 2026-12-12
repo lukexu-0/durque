@@ -157,6 +157,49 @@ class TenantPauseIT extends PostgresIT {
         assertThat(engine.find(id).orElseThrow().status()).isEqualTo(RunStatus.COMPENSATED);
     }
 
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void aPauseAndAnOverlappingClaimSerializeAtTheTenantTurn(boolean pauseFirst) throws Exception {
+        var flow = workflow("race", work());
+        var worker = engine(flow);
+        var admin = engine(flow);
+        var first = submit(worker, "gold", flow, "first");
+        submit(worker, "gold", flow, "next");
+        var other = submit(worker, "silver", flow, "other");
+        try (var threads = Executors.newVirtualThreadPerTaskExecutor();
+                var gate = dataSource.getConnection();
+                var sql = gate.createStatement()) {
+            gate.setAutoCommit(false);
+            // Hold the overlapping claim before queue selection, or after the admission has
+            // taken the turn lock but before the history record and attempt can commit.
+            sql.execute(
+                    pauseFirst
+                            ? "LOCK TABLE durque.buckets IN ACCESS EXCLUSIVE MODE"
+                            : "LOCK TABLE durque.history IN SHARE MODE");
+            var claim = threads.submit(() -> take(worker));
+            Future<?> pause;
+            try {
+                int claimant = waitingOn(gate.unwrap(PGConnection.class).getBackendPID());
+                pause = threads.submit(() -> admin.pauseTenant("gold", true));
+                if (pauseFirst) {
+                    pause.get(5, SECONDS);
+                } else {
+                    waitingOn(claimant);
+                }
+            } finally {
+                gate.rollback();
+            }
+            var admitted = claim.get(5, SECONDS);
+            assertThat(admitted.runId()).isEqualTo(pauseFirst ? other : first);
+            if (!pauseFirst) {
+                pause.get(5, SECONDS);
+                assertThat(take(worker).runId()).isEqualTo(other);
+            }
+            assertThat(worker.complete(admitted, StepResult.complete("done"))).isTrue();
+            assertThat(worker.claim("blocked", LEASE)).isEmpty();
+        }
+    }
+
     private int waitingOn(int blocker) {
         return await().atMost(5, SECONDS)
                 .pollDelay(Duration.ZERO)
