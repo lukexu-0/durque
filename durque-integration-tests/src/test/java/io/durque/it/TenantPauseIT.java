@@ -200,6 +200,37 @@ class TenantPauseIT extends PostgresIT {
         }
     }
 
+    @Test
+    void pauseSurvivesRestartAndPolicyChangesWithoutSpendingOrRefillingSharedTokens() {
+        var flow = workflow("metered", work().bucket("shared"));
+        var first = engine(flow);
+        assertThatThrownBy(() -> first.pauseTenant("gold", true))
+                .isInstanceOf(NoSuchElementException.class);
+        assertThatThrownBy(() -> first.pauseTenant("gold", false))
+                .isInstanceOf(NoSuchElementException.class);
+        first.configureBucket("shared", new BucketPolicy(2, 0.001));
+        var waiting = submit(first, "gold", flow, "before");
+        first.pauseTenant("gold", true);
+        first.pauseTenant("gold", true);
+
+        var restarted = engine(flow);
+        restarted.configureTenant("gold", new TenantPolicy(100, 1));
+        submit(restarted, "gold", flow, "during");
+        var free = submit(restarted, "silver", flow, "free");
+        var other = take(restarted);
+        assertThat(other.runId()).isEqualTo(free);
+        assertThat(restarted.complete(other, StepResult.complete("ok"))).isTrue();
+        assertThat(first.claim("blocked", LEASE)).isEmpty();
+        assertThat(first.nextDeadline()).isEmpty();
+
+        restarted.pauseTenant("gold", false);
+        restarted.pauseTenant("gold", false);
+        var lastToken = take(first);
+        assertThat(lastToken.runId()).isEqualTo(waiting);
+        assertThat(first.complete(lastToken, StepResult.complete("done"))).isTrue();
+        assertThat(restarted.claim("spent", LEASE)).isEmpty();
+    }
+
     private int waitingOn(int blocker) {
         return await().atMost(5, SECONDS)
                 .pollDelay(Duration.ZERO)
