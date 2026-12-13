@@ -1,0 +1,28 @@
+package io.durque.it;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.assertj.core.api.Assertions.catchThrowable;
+
+import io.durque.HistoryEntry;
+import io.durque.IdempotencyConflictException;
+import io.durque.SqlEffect;
+import io.durque.Step;
+import io.durque.StepResult;
+import io.durque.Submission;
+import io.durque.Workflow;
+import io.durque.postgres.Durque;
+import io.durque.postgres.TenantRuns;
+import java.time.Duration;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.NoSuchElementException;
+import java.util.UUID;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+
+class TenantRunsIT extends PostgresIT {
+    private static final UUID MISSING = new UUID(0, 0);
+    private Durque engine;
+}
