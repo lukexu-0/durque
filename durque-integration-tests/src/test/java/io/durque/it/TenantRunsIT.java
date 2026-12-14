@@ -104,4 +104,25 @@ class TenantRunsIT extends PostgresIT {
                     .isInstanceOf(IllegalArgumentException.class);
         }
     }
+
+    @Test
+    void forkUsesTheAuthorizedRevisionRatherThanTheLiveState() {
+        var id = submit("shop");
+        var scope = engine.tenant("shop");
+        var lease = engine.claim("worker", Duration.ofMinutes(1)).orElseThrow();
+        engine.checkpoint(lease, "saved", SqlEffect.NONE);
+        var saved = scope.find(id).orElseThrow();
+        engine.checkpoint(lease, "later", SqlEffect.NONE);
+        assertThat(engine.complete(lease, StepResult.complete("done"))).isTrue();
+
+        var branch = scope.fork(id, saved.revision(), "copy");
+        var child = scope.find(branch).orElseThrow();
+        assertThat(child.parentRevision()).isEqualTo(saved.revision());
+        assertThat(child.steps().get("echo").checkpoint()).isEqualTo("saved");
+        assertThat(scope.at(id, saved.revision())).isEqualTo(saved);
+        assertThat(scope.fork(id, saved.revision(), "copy")).isEqualTo(branch);
+        assertThatThrownBy(() -> scope.fork(id, 1, "copy"))
+                .isInstanceOf(IdempotencyConflictException.class);
+        assertThat(engine.tenant("other").find(branch)).isEmpty();
+    }
 }
