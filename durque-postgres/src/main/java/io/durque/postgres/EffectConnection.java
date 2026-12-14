@@ -30,4 +30,24 @@ final class EffectConnection {
             scope.owner = null;
         }
     }
+
+    private static boolean controlsTransaction(String name) {
+        return switch (name) {
+            case "commit",
+                    "rollback",
+                    "setAutoCommit",
+                    "setSavepoint",
+                    "releaseSavepoint",
+                    "setTransactionIsolation",
+                    "setReadOnly",
+                    "abort",
+                    "close",
+                    "beginRequest",
+                    "endRequest",
+                    "setShardingKey",
+                    "setShardingKeyIfValid" ->
+                    true;
+            default -> false;
+        };
+    }
 }
