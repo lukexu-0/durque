@@ -125,4 +125,36 @@ class TenantRunsIT extends PostgresIT {
                 .isInstanceOf(IdempotencyConflictException.class);
         assertThat(engine.tenant("other").find(branch)).isEmpty();
     }
+
+    @Test
+    void appendsDoNotShiftTheCursorOrChangeAnEarlierPage() {
+        var id = submit("shop");
+        var scope = engine.tenant("shop");
+        var lease = engine.claim("worker", Duration.ofMinutes(1)).orElseThrow();
+        engine.checkpoint(lease, "one", SqlEffect.NONE);
+        var prefix = scope.history(id, 0, 2);
+        assertThat(prefix.nextAfter()).isEqualTo(2L);
+        engine.checkpoint(lease, "two", SqlEffect.NONE);
+        assertThat(engine.complete(lease, StepResult.complete("done"))).isTrue();
+        var tail = scope.history(id, prefix.nextAfter(), 3);
+        assertThat(prefix.entries()).extracting(HistoryEntry::revision).containsExactly(1L, 2L);
+        assertThat(tail.entries()).extracting(HistoryEntry::revision).containsExactly(3L, 4L, 5L);
+        assertThat(tail.nextAfter()).isNull();
+        assertThatThrownBy(() -> prefix.entries().clear())
+                .isInstanceOf(UnsupportedOperationException.class);
+
+        var all = engine.history(id);
+        for (int after = 0; after <= all.size(); after++) {
+            for (int limit : List.of(1, 2, 3, 5, 500)) {
+                var page = scope.history(id, after, limit);
+                int end = Math.min(after + limit, all.size());
+                assertThat(page.entries()).isEqualTo(all.subList(after, end));
+                if (end == all.size()) {
+                    assertThat(page.nextAfter()).isNull();
+                } else {
+                    assertThat(page.nextAfter()).isEqualTo((long) end);
+                }
+            }
+        }
+    }
 }
