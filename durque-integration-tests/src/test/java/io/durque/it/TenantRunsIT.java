@@ -41,6 +41,46 @@ class TenantRunsIT extends PostgresIT {
         return engine.submit(new Submission(tenant, "copy", 1, "shared", "private:" + tenant));
     }
 
+    @Test
+    void onlyTheExactOwnerCanReadEachRunAndItsRevisions() {
+        var runs = new LinkedHashMap<String, UUID>();
+        for (var tenant :
+                List.of(
+                        "shop",
+                        "Shop",
+                        "shop ",
+                        "sh%",
+                        "sh_p",
+                        "shöp",
+                        "sho\u0308p",
+                        "shop' OR TRUE --")) {
+            runs.put(tenant, submit(tenant));
+        }
+        for (var owner : runs.entrySet()) {
+            var scope = engine.tenant(owner.getKey());
+            var id = owner.getValue();
+            var original = scope.find(id).orElseThrow();
+            assertThat(original.input()).isEqualTo("private:" + owner.getKey());
+            assertThat(scope.at(id, 1)).isEqualTo(original);
+            assertThat(scope.history(id, 0, 1).entries()).isEqualTo(engine.history(id));
+            var child = scope.fork(id, 1, "branch");
+            assertThat(scope.fork(id, 1, "branch")).isEqualTo(child);
+            var fork = scope.find(child).orElseThrow();
+            assertThat(fork.parentId()).isEqualTo(id);
+            assertThat(fork.input()).isEqualTo(original.input());
+            var missing = catchThrowable(() -> scope.at(MISSING, 1));
+            assertThat(missing).isExactlyInstanceOf(NoSuchElementException.class);
+            unknown(() -> scope.at(id, 2), missing);
+            unknown(() -> scope.fork(id, 2, "branch"), missing);
+            hidden(scope, MISSING, missing);
+            for (var other : runs.values()) {
+                if (!id.equals(other)) {
+                    hidden(scope, other, missing);
+                }
+            }
+        }
+    }
+
     private static void hidden(TenantRuns scope, UUID id, Throwable missing) {
         assertThat(scope.find(id)).isEmpty();
         unknown(() -> scope.at(id, 1), missing);
