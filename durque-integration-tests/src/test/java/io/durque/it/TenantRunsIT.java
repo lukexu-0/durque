@@ -41,6 +41,15 @@ class TenantRunsIT extends PostgresIT {
         return engine.submit(new Submission(tenant, "copy", 1, "shared", "private:" + tenant));
     }
 
+    private static void hidden(TenantRuns scope, UUID id, Throwable missing) {
+        assertThat(scope.find(id)).isEmpty();
+        unknown(() -> scope.at(id, 1), missing);
+        unknown(() -> scope.history(id, 0, 1), missing);
+        unknown(() -> scope.history(id, 1, 1), missing);
+        // An existing request key must not reveal either a replay or a conflict.
+        unknown(() -> scope.fork(id, 1, "branch"), missing);
+    }
+
     private static void unknown(Runnable request, Throwable missing) {
         assertThatThrownBy(request::run)
                 .isExactlyInstanceOf(NoSuchElementException.class)
