@@ -31,4 +31,9 @@ class TenantRunsIT extends PostgresIT {
         var step = Step.named("echo", ctx -> StepResult.complete(ctx.input()));
         engine = new Durque(dataSource, List.of(Workflow.builder("copy", 1).step(step).build()));
     }
+
+    @BeforeEach
+    void reset() {
+        jdbc.execute("TRUNCATE durque.tenants, durque.definitions CASCADE");
+    }
 }
