@@ -40,4 +40,10 @@ class TenantRunsIT extends PostgresIT {
     private UUID submit(String tenant) {
         return engine.submit(new Submission(tenant, "copy", 1, "shared", "private:" + tenant));
     }
+
+    private static void unknown(Runnable request, Throwable missing) {
+        assertThatThrownBy(request::run)
+                .isExactlyInstanceOf(NoSuchElementException.class)
+                .hasMessage(missing.getMessage());
+    }
 }
