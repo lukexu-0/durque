@@ -17,4 +17,17 @@ final class EffectConnection {
     private final Connection connection;
     private Thread owner = Thread.currentThread();
     private SQLException violation;
+
+    static void apply(Connection target, SqlEffect effect) throws SQLException {
+        var scope = new EffectConnection(target);
+        try {
+            effect.apply(scope.connection);
+            // A helper that swallowed a rejected rollback must not turn it into a commit.
+            if (scope.violation != null) {
+                throw scope.violation;
+            }
+        } finally {
+            scope.owner = null;
+        }
+    }
 }
