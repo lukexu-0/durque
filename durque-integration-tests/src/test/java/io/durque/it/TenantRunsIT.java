@@ -95,4 +95,13 @@ class TenantRunsIT extends PostgresIT {
                 .isExactlyInstanceOf(NoSuchElementException.class)
                 .hasMessage(missing.getMessage());
     }
+
+    @Test
+    void invalidIdentitiesCannotTurnIntoGlobalOrReplacementCharacterLookups() {
+        assertThatThrownBy(() -> engine.tenant(null)).isInstanceOf(IllegalArgumentException.class);
+        for (var invalid : List.of("", " ", "\0", "\ud800", "a".repeat(129))) {
+            assertThatThrownBy(() -> engine.tenant(invalid))
+                    .isInstanceOf(IllegalArgumentException.class);
+        }
+    }
 }
