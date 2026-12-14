@@ -157,4 +157,21 @@ class TenantRunsIT extends PostgresIT {
             }
         }
     }
+
+    @Test
+    void pageBoundsDoNotWrapOrTurnAnExhaustedRunIntoAMissingOne() {
+        var id = submit("shop");
+        var scope = engine.tenant("shop");
+        var empty = scope.history(id, Long.MAX_VALUE - 1, 500);
+        assertThat(empty.entries()).isEmpty();
+        assertThat(empty.nextAfter()).isNull();
+        for (var after : List.of(-1L, Long.MIN_VALUE, Long.MAX_VALUE)) {
+            assertThatThrownBy(() -> scope.history(id, after, 1))
+                    .isInstanceOf(IllegalArgumentException.class);
+        }
+        for (var limit : List.of(-1, 0, 501, Integer.MAX_VALUE)) {
+            assertThatThrownBy(() -> scope.history(id, 0, limit))
+                    .isInstanceOf(IllegalArgumentException.class);
+        }
+    }
 }
