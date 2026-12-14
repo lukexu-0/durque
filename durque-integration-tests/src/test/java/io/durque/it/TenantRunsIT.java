@@ -25,4 +25,10 @@ import org.junit.jupiter.api.Test;
 class TenantRunsIT extends PostgresIT {
     private static final UUID MISSING = new UUID(0, 0);
     private Durque engine;
+
+    @BeforeAll
+    void open() {
+        var step = Step.named("echo", ctx -> StepResult.complete(ctx.input()));
+        engine = new Durque(dataSource, List.of(Workflow.builder("copy", 1).step(step).build()));
+    }
 }
