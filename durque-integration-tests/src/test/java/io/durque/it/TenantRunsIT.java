@@ -36,4 +36,8 @@ class TenantRunsIT extends PostgresIT {
     void reset() {
         jdbc.execute("TRUNCATE durque.tenants, durque.definitions CASCADE");
     }
+
+    private UUID submit(String tenant) {
+        return engine.submit(new Submission(tenant, "copy", 1, "shared", "private:" + tenant));
+    }
 }
