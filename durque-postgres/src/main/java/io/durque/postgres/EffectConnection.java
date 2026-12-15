@@ -18,6 +18,10 @@ final class EffectConnection {
     private Thread owner = Thread.currentThread();
     private SQLException violation;
 
+    private EffectConnection(Connection target) {
+        connection = view(Connection.class, target, null);
+    }
+
     static void apply(Connection target, SqlEffect effect) throws SQLException {
         var scope = new EffectConnection(target);
         try {
