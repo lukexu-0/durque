@@ -79,6 +79,24 @@ final class EffectConnection {
                 Proxy.newProxyInstance(type.getClassLoader(), new Class<?>[] {type}, handler));
     }
 
+    // Preserve JDBC back-references without handing out the pool's or driver's connection.
+    private Object expose(Class<?> type, Object value, Object source, Object parent) {
+        if (type == Connection.class) {
+            return connection;
+        }
+        if (type == Statement.class && parent instanceof Statement) {
+            return parent;
+        }
+        if (type == Statement.class
+                || type == PreparedStatement.class
+                || type == CallableStatement.class
+                || type == ResultSet.class
+                || type == DatabaseMetaData.class) {
+            return view(type, value, source);
+        }
+        return value;
+    }
+
     private static boolean controlsTransaction(String name) {
         return switch (name) {
             case "commit",
