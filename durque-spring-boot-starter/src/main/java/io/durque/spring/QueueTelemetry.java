@@ -24,6 +24,11 @@ final class QueueTelemetry {
         return age.getSeconds() + age.getNano() / 1_000_000_000.0;
     }
 
+    private Gauge.Builder<QueueTelemetry> gauge(
+            String name, ToDoubleFunction<QueueSnapshot> field) {
+        return Gauge.builder(name, this, telemetry -> telemetry.value(field));
+    }
+
     private synchronized double value(ToDoubleFunction<QueueSnapshot> field) {
         if (clock.monotonicTime() - refreshAt >= 0) {
             try {
