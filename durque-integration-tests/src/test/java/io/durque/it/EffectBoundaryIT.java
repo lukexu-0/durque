@@ -33,4 +33,10 @@ import org.postgresql.PGConnection;
 class EffectBoundaryIT extends PostgresIT {
     private Fixture db;
     private Lease lease;
+
+    @BeforeAll
+    void open() {
+        var post = Step.named("post", ctx -> StepResult.complete("done"));
+        db = new Fixture(dataSource, List.of(Workflow.builder("invoice", 1).step(post).build()));
+    }
 }
