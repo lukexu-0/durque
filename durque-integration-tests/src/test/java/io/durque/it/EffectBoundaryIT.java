@@ -79,4 +79,34 @@ class EffectBoundaryIT extends PostgresIT {
                             }
                         }));
     }
+
+    @ParameterizedTest
+    @MethodSource("controls")
+    void misusePublishesNeitherWritesNorTransitionAndLeavesTheFenceUsable(SqlEffect control) {
+        var id = lease.runId();
+        var before = db.view(id);
+        SqlEffect invalid =
+                c -> {
+                    write(id, "uncommitted").apply(c);
+                    control.apply(c);
+                };
+        assertThatThrownBy(() -> db.engine.checkpoint(lease, "page", invalid))
+                .isInstanceOf(EffectException.class)
+                .hasCauseInstanceOf(SQLException.class);
+        assertThat(db.entries(id)).isEmpty();
+        assertThat(db.view(id)).isEqualTo(before);
+
+        // A leaked receipt would silently discard the valid retry with this same token.
+        db.engine.checkpoint(lease, "page", write(id, "saved"));
+        var saved = db.view(id);
+        assertThat(saved.steps().get("post").checkpoint()).isEqualTo("page");
+        var result = StepResult.complete("done");
+        assertThatThrownBy(() -> db.engine.complete(lease, result.withEffect(invalid)))
+                .isInstanceOf(EffectException.class)
+                .hasCauseInstanceOf(SQLException.class);
+        assertThat(db.entries(id)).containsExactly("saved");
+        assertThat(db.view(id)).isEqualTo(saved);
+        assertThat(db.engine.complete(lease, result.withEffect(write(id, "paid")))).isTrue();
+        db.succeeded(id, "post", "done", List.of("saved", "paid"));
+    }
 }
