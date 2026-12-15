@@ -39,4 +39,11 @@ class EffectBoundaryIT extends PostgresIT {
         var post = Step.named("post", ctx -> StepResult.complete("done"));
         db = new Fixture(dataSource, List.of(Workflow.builder("invoice", 1).step(post).build()));
     }
+
+    @BeforeEach
+    void start() {
+        db.reset();
+        db.engine.submit(new Submission("sales", "invoice", 1, "parent", ""));
+        lease = db.claim();
+    }
 }
