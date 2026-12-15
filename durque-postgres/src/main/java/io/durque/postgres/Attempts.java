@@ -163,8 +163,11 @@ final class Attempts {
     }
 
     private static void apply(Connection c, SqlEffect effect) {
+        if (effect == SqlEffect.NONE) {
+            return;
+        }
         try {
-            effect.apply(c);
+            EffectConnection.apply(c, effect);
         } catch (SQLException | RuntimeException e) {
             throw new EffectException(e);
         }
