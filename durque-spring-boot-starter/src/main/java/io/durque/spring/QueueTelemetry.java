@@ -18,4 +18,9 @@ final class QueueTelemetry {
     private final Clock clock;
     private long refreshAt;
     private QueueSnapshot snapshot;
+
+    private static double oldestSeconds(QueueSnapshot sample) {
+        var age = sample.oldestDueAge();
+        return age.getSeconds() + age.getNano() / 1_000_000_000.0;
+    }
 }
