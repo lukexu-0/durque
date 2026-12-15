@@ -23,4 +23,17 @@ final class QueueTelemetry {
         var age = sample.oldestDueAge();
         return age.getSeconds() + age.getNano() / 1_000_000_000.0;
     }
+
+    private synchronized double value(ToDoubleFunction<QueueSnapshot> field) {
+        if (clock.monotonicTime() - refreshAt >= 0) {
+            try {
+                snapshot = engine.queueSnapshot();
+            } catch (DurqueException unavailable) {
+                snapshot = null;
+            }
+            // Start the interval after checkout and query, even for a slow failed connection.
+            refreshAt = clock.monotonicTime() + (snapshot == null ? RETRY_NANOS : SAMPLE_NANOS);
+        }
+        return snapshot == null ? Double.NaN : field.applyAsDouble(snapshot);
+    }
 }
