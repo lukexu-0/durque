@@ -109,4 +109,49 @@ class EffectBoundaryIT extends PostgresIT {
         assertThat(db.engine.complete(lease, result.withEffect(write(id, "paid")))).isTrue();
         db.succeeded(id, "post", "done", List.of("saved", "paid"));
     }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void nestedSubmissionSharesTheOutcomeButHandlesCannotEscape(boolean fail) {
+        var child = new Submission("sales", "invoice", 1, "child", "");
+        var failure = new SQLException("rejected by application");
+        class Submit implements SqlEffect {
+            Connection borrowed;
+            DatabaseMetaData metadata;
+            UUID id;
+
+            @Override
+            public void apply(Connection c) throws SQLException {
+                borrowed = c;
+                metadata = c.getMetaData();
+                assertThat(metadata.getConnection()).isSameAs(c);
+                assertThat(c.isWrapperFor(PGConnection.class)).isFalse();
+                assertThat(c.unwrap(Connection.class)).isSameAs(c);
+                var other =
+                        CompletableFuture.supplyAsync(
+                                () -> catchThrowable(c::getAutoCommit), Thread::startVirtualThread);
+                assertThat(other.join()).isInstanceOf(IllegalStateException.class);
+                id = db.engine.submit(c, child);
+                assertThat(db.engine.find(id)).isEmpty();
+                if (fail) {
+                    throw failure;
+                }
+            }
+        }
+        var submit = new Submit();
+        var result = StepResult.complete("done").withEffect(submit);
+        if (fail) {
+            assertThatThrownBy(() -> db.engine.complete(lease, result))
+                    .isInstanceOf(EffectException.class)
+                    .hasCause(failure);
+            assertThat(db.engine.find(submit.id)).isEmpty();
+        } else {
+            assertThat(db.engine.complete(lease, result)).isTrue();
+            assertThat(db.view(submit.id).key()).isEqualTo(child.key());
+        }
+        assertThatThrownBy(submit.borrowed::createStatement)
+                .isInstanceOf(IllegalStateException.class);
+        assertThatThrownBy(submit.metadata::getConnection)
+                .isInstanceOf(IllegalStateException.class);
+    }
 }
