@@ -46,4 +46,37 @@ class EffectBoundaryIT extends PostgresIT {
         db.engine.submit(new Submission("sales", "invoice", 1, "parent", ""));
         lease = db.claim();
     }
+
+    static Stream<Named<SqlEffect>> controls() {
+        return Stream.of(
+                named("autocommit", c -> c.setAutoCommit(true)),
+                named("commit", Connection::commit),
+                named("rollback", Connection::rollback),
+                named("close", Connection::close),
+                named("abort", c -> c.abort(Runnable::run)),
+                named("savepoint", c -> c.setSavepoint()),
+                named(
+                        "caught rollback",
+                        c -> assertThatThrownBy(c::rollback).isInstanceOf(SQLException.class)),
+                named("driver unwrap", c -> c.unwrap(PGConnection.class)),
+                named("connection unwrap", c -> c.unwrap(Connection.class).commit()),
+                named("metadata", c -> c.getMetaData().getConnection().setAutoCommit(true)),
+                named(
+                        "statement",
+                        c -> {
+                            try (var sql = c.createStatement()) {
+                                sql.getConnection().commit();
+                            }
+                        }),
+                named(
+                        "prepared result",
+                        c -> {
+                            try (var sql = c.prepareStatement("select 1");
+                                    var rows = sql.executeQuery()) {
+                                var statement = rows.getStatement();
+                                assertThat(statement).isSameAs(sql);
+                                statement.unwrap(Statement.class).getConnection().rollback();
+                            }
+                        }));
+    }
 }
