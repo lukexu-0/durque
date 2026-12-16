@@ -66,4 +66,11 @@ class QueueSnapshotIT extends PostgresIT {
         engine.pauseTenant("store", true);
         assertThat(engine.queueSnapshot()).isEqualTo(EMPTY);
     }
+
+    private static Workflow queue() {
+        return Workflow.builder("queue", 1)
+                .step(named("copy", _ -> complete("copied")).speculateAfter(Duration.ofHours(1)))
+                .step(named("notify", _ -> complete("sent")).delay(Duration.ofHours(1)))
+                .build();
+    }
 }
