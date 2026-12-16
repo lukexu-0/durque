@@ -9,4 +9,8 @@ abbrev Tag := Nat × Nat
 structure View where
   tag : Tag
   body : String
+
+structure Row extends View where
+  tenant : String
+  internal : String  -- worker, failure, checkpoint and history detail
 end Durque.Isolation
