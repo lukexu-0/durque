@@ -72,11 +72,37 @@
       "fieldConfig": {"defaults": {"min": 0, "unit": "ops"}, "overrides": []}
     },
     {
+      "id": 7,
+      "title": "Durable work and active leases",
+      "description": "Each replica observes the same PostgreSQL queue. Use max, not sum. Paused queues are excluded from due and delayed counts.",
+      "type": "timeseries",
+      "gridPos": {"x": 0, "y": 14, "w": 16, "h": 8},
+      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "targets": [
+        {"refId": "A", "expr": "max(durque_queue_due{job=\"durque\"})", "legendFormat": "Due"},
+        {"refId": "B", "expr": "max(durque_queue_delayed{job=\"durque\"})", "legendFormat": "Delayed"},
+        {"refId": "C", "expr": "max(durque_queue_active{job=\"durque\"})", "legendFormat": "Active"},
+        {"refId": "D", "expr": "max(durque_queue_expired{job=\"durque\"})", "legendFormat": "Expired"}
+      ],
+      "fieldConfig": {"defaults": {"min": 0, "decimals": 0}, "overrides": []}
+    },
+    {
+      "id": 8,
+      "title": "Age of oldest due step",
+      "type": "timeseries",
+      "gridPos": {"x": 16, "y": 14, "w": 8, "h": 8},
+      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "targets": [
+        {"refId": "A", "expr": "max(durque_queue_oldest_seconds{job=\"durque\"})", "legendFormat": "Waiting"}
+      ],
+      "fieldConfig": {"defaults": {"min": 0, "unit": "s"}, "overrides": []}
+    },
+    {
       "id": 6,
       "title": "Mean attempt duration by step",
       "description": "Across both JVMs over the rate interval. Idle steps have no samples.",
       "type": "timeseries",
-      "gridPos": {"x": 0, "y": 14, "w": 24, "h": 9},
+      "gridPos": {"x": 0, "y": 22, "w": 24, "h": 9},
       "datasource": {"type": "prometheus", "uid": "prometheus"},
       "targets": [
         {
