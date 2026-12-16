@@ -73,4 +73,32 @@ class QueueSnapshotIT extends PostgresIT {
                 .step(named("notify", _ -> complete("sent")).delay(Duration.ofHours(1)))
                 .build();
     }
+
+    @Test
+    void pauseHidesBacklogButNotPhysicalLeasesOrOutstandingRecovery() {
+        var engine = new Durque(dataSource, List.of(queue()));
+        var run = engine.submit(new Submission("store", "queue", 1, "running", ""));
+        var primary = claim(engine);
+        jdbc.update(
+                "UPDATE durque.steps SET hedge_at = statement_timestamp() WHERE run_id = ? AND name = 'copy'",
+                run);
+        // An eligible hedge is not another ready step, but a claimed hedge owns its own slot.
+        assertThat(engine.queueSnapshot()).isEqualTo(new QueueSnapshot(0, 1, 1, 0, Duration.ZERO));
+        assertThat(claim(engine).speculative()).isTrue();
+        assertThat(engine.queueSnapshot().active()).isEqualTo(2);
+
+        engine.submit(new Submission("store", "queue", 1, "waiting", ""));
+        engine.pauseTenant("store", true);
+        jdbc.update(
+                "UPDATE durque.attempts SET expires_at = statement_timestamp() WHERE fence = ?",
+                primary.fence());
+        assertThat(engine.queueSnapshot()).isEqualTo(new QueueSnapshot(0, 0, 1, 1, Duration.ZERO));
+        engine.pauseTenant("store", false);
+        assertThat(engine.reconcile(1)).isOne();
+        var snapshot = engine.queueSnapshot();
+        assertThat(snapshot.due()).isOne();
+        assertThat(snapshot.delayed()).isEqualTo(2);
+        assertThat(snapshot.active()).isOne();
+        assertThat(snapshot.expired()).isZero();
+    }
 }
