@@ -101,4 +101,67 @@ class QueueSnapshotIT extends PostgresIT {
         assertThat(snapshot.active()).isOne();
         assertThat(snapshot.expired()).isZero();
     }
+
+    @Test
+    void passiveHostSharesOneSampleAcrossGaugesAndReportsAnOutageAsUnknownUntilRefresh() {
+        var clock = new MockClock();
+        var meters = new SimpleMeterRegistry(SimpleConfig.DEFAULT, clock);
+        var source = new DelegatingDataSource(dataSource);
+        new ApplicationContextRunner()
+                .withConfiguration(AutoConfigurations.of(DurqueAutoConfiguration.class))
+                .withBean(DataSource.class, () -> source)
+                .withBean(Workflow.class, QueueSnapshotIT::queue)
+                .withBean(SimpleMeterRegistry.class, () -> meters)
+                .withPropertyValues("durque.worker.enabled=false")
+                .run(context -> {
+                    var engine = context.getBean(Durque.class);
+                    assertThat(meters.find("durque.worker.active").gauge()).isNull();
+                    assertThat(meters.find("durque.unavailable").counter()).isNull();
+                    engine.submit(new Submission("store", "queue", 1, "running", ""));
+                    var lease = claim(engine);
+                    var waiting = engine.submit(new Submission("store", "queue", 1, "waiting", ""));
+                    engine.submit(new Submission("other", "queue", 1, "recent", ""));
+                    jdbc.update(
+                            """
+                            UPDATE durque.steps SET due_at = statement_timestamp() - interval '2 minutes'
+                            WHERE run_id = ? AND name = 'copy'
+                            """,
+                            waiting);
+                    var due = meters.get("durque.queue.due").gauge();
+                    var delayed = meters.get("durque.queue.delayed").gauge();
+                    var active = meters.get("durque.queue.active").gauge();
+                    var expired = meters.get("durque.queue.expired").gauge();
+                    var oldest = meters.get("durque.queue.oldest").gauge();
+                    for (var gauge : List.of(due, delayed, active, expired, oldest)) {
+                        assertThat(gauge.getId().getTags()).isEmpty();
+                    }
+                    assertThat(oldest.getId().getBaseUnit()).isEqualTo("seconds");
+                    assertThat(due.value()).isEqualTo(2);
+                    engine.pauseTenant("store", true);
+                    jdbc.update(
+                            "UPDATE durque.attempts SET expires_at = statement_timestamp() WHERE fence = ?",
+                            lease.fence());
+                    assertThat(delayed.value()).isEqualTo(3);
+                    assertThat(active.value()).isOne();
+                    assertThat(expired.value()).isZero();
+                    assertThat(oldest.value()).isBetween(120.0, 180.0);
+
+                    clock.add(Duration.ofMinutes(1));
+                    assertThat(due.value()).isOne();
+                    assertThat(delayed.value()).isOne();
+                    assertThat(active.value()).isZero();
+                    assertThat(expired.value()).isOne();
+                    assertThat(oldest.value()).isBetween(0.0, 60.0);
+
+                    var closed = new HikariDataSource();
+                    closed.close();
+                    source.setTargetDataSource(closed);
+                    clock.add(Duration.ofMinutes(1));
+                    assertThat(due.value()).isNaN();
+                    source.setTargetDataSource(dataSource);
+                    assertThat(active.value()).isNaN();
+                    clock.add(Duration.ofMinutes(1));
+                    assertThat(due.value()).isOne();
+                });
+    }
 }
