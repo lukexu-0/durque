@@ -13,4 +13,7 @@ structure View where
 structure Row extends View where
   tenant : String
   internal : String  -- worker, failure, checkpoint and history detail
+
+def target (id : Nat) (cut : Option Nat) (v : View) : Bool :=
+  v.tag.1 == id && cut.all (· == v.tag.2)
 end Durque.Isolation
