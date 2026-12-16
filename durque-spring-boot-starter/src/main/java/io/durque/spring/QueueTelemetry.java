@@ -19,6 +19,21 @@ final class QueueTelemetry {
     private long refreshAt;
     private QueueSnapshot snapshot;
 
+    QueueTelemetry(Durque engine, MeterRegistry meters) {
+        this.engine = engine;
+        clock = meters == null ? Clock.SYSTEM : meters.config().clock();
+        if (meters != null) {
+            refreshAt = clock.monotonicTime();
+            gauge("durque.queue.due", QueueSnapshot::due).register(meters);
+            gauge("durque.queue.delayed", QueueSnapshot::delayed).register(meters);
+            gauge("durque.queue.active", QueueSnapshot::active).register(meters);
+            gauge("durque.queue.expired", QueueSnapshot::expired).register(meters);
+            gauge("durque.queue.oldest", QueueTelemetry::oldestSeconds)
+                    .baseUnit("seconds")
+                    .register(meters);
+        }
+    }
+
     private static double oldestSeconds(QueueSnapshot sample) {
         var age = sample.oldestDueAge();
         return age.getSeconds() + age.getNano() / 1_000_000_000.0;
