@@ -19,4 +19,9 @@ def target (id : Nat) (cut : Option Nat) (v : View) : Bool :=
 
 def lookup (db : List Row) (tenant : String) (id : Nat) (cut : Option Nat) :=
   db.find? fun r => r.tenant == tenant && target id cut r.toView
+
+inductive Reply where
+  | missing
+  | ok (view : View)
+  | notModified (tag : Tag)
 end Durque.Isolation
