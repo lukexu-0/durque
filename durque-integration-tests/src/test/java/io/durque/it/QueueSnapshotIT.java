@@ -28,4 +28,9 @@ import org.springframework.jdbc.datasource.DelegatingDataSource;
 @Execution(ExecutionMode.SAME_THREAD)
 class QueueSnapshotIT extends PostgresIT {
     private static final QueueSnapshot EMPTY = new QueueSnapshot(0, 0, 0, 0, Duration.ZERO);
+
+    @AfterEach
+    void resetQueues() {
+        jdbc.execute("TRUNCATE durque.tenants, durque.definitions CASCADE");
+    }
 }
