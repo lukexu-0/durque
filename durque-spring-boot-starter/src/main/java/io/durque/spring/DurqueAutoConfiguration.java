@@ -41,6 +41,11 @@ public final class DurqueAutoConfiguration {
     }
 
     @Bean
+    QueueTelemetry durqueQueueTelemetry(Durque engine, ObjectProvider<MeterRegistry> registries) {
+        return new QueueTelemetry(engine, registries.getIfAvailable());
+    }
+
+    @Bean
     @ConditionalOnMissingBean(Worker.class)
     @ConditionalOnBooleanProperty(name = "durque.worker.enabled", matchIfMissing = true)
     ManagedWorker durqueWorker(
@@ -48,15 +53,12 @@ public final class DurqueAutoConfiguration {
             WorkerProperties properties,
             ObjectProvider<MeterRegistry> registries,
             ObjectProvider<ObservationRegistry> observations) {
-        var meters = registries.getIfAvailable();
         var telemetry =
                 new WorkerTelemetry(
-                        meters, observations.getIfAvailable(() -> ObservationRegistry.NOOP));
+                        registries.getIfAvailable(),
+                        observations.getIfAvailable(() -> ObservationRegistry.NOOP));
         var worker = new ManagedWorker(engine, properties.config(), telemetry);
-        if (meters != null) {
-            meters.gauge("durque.worker.limit", worker, Worker::limit);
-            meters.gauge("durque.worker.active", worker, Worker::active);
-        }
+        telemetry.bind(worker);
         return worker;
     }
 }
