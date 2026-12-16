@@ -24,4 +24,12 @@ inductive Reply where
   | missing
   | ok (view : View)
   | notModified (tag : Tag)
+
+-- None selects current. The client may present any validator predicate, including
+-- a wildcard or a tag learned under a different identity.
+def get (db : List Row) (tenant : String) (id : Nat) (cut : Option Nat)
+    (matchesTag : Tag → Bool) : Reply :=
+  match (lookup db tenant id cut).map Row.toView with
+  | none => .missing
+  | some v => if matchesTag v.tag then .notModified v.tag else .ok v
 end Durque.Isolation
