@@ -33,4 +33,8 @@ class QueueSnapshotIT extends PostgresIT {
     void resetQueues() {
         jdbc.execute("TRUNCATE durque.tenants, durque.definitions CASCADE");
     }
+
+    private static Lease claim(Durque engine) {
+        return engine.claim("snapshot", Duration.ofMinutes(5)).orElseThrow();
+    }
 }
