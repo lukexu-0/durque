@@ -16,4 +16,7 @@ structure Row extends View where
 
 def target (id : Nat) (cut : Option Nat) (v : View) : Bool :=
   v.tag.1 == id && cut.all (· == v.tag.2)
+
+def lookup (db : List Row) (tenant : String) (id : Nat) (cut : Option Nat) :=
+  db.find? fun r => r.tenant == tenant && target id cut r.toView
 end Durque.Isolation
