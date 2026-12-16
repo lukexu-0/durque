@@ -32,4 +32,7 @@ def get (db : List Row) (tenant : String) (id : Nat) (cut : Option Nat)
   match (lookup db tenant id cut).map Row.toView with
   | none => .missing
   | some v => if matchesTag v.tag then .notModified v.tag else .ok v
+
+def projection (tenant : String) (db : List Row) :=
+  (db.filter fun r => r.tenant == tenant).map Row.toView
 end Durque.Isolation
