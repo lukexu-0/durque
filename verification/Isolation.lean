@@ -35,4 +35,14 @@ def get (db : List Row) (tenant : String) (id : Nat) (cut : Option Nat)
 
 def projection (tenant : String) (db : List Row) :=
   (db.filter fun r => r.tenant == tenant).map Row.toView
+
+-- Filtering and projecting every row before the search gives the same visible
+-- result as the scoped index probe, including for a missing historical cut.
+private theorem factor (db : List Row) (tenant : String) (id : Nat) (cut : Option Nat) :
+    (lookup db tenant id cut).map Row.toView = (projection tenant db).find? (target id cut) := by
+  induction db with
+  | nil => rfl
+  | cons r rs ih =>
+    unfold lookup projection at *
+    by_cases h : r.tenant = tenant <;> cases e : target id cut r.toView <;> simp [h, e, ih]
 end Durque.Isolation
