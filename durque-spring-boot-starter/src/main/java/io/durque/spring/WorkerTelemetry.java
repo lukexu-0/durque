@@ -1,5 +1,6 @@
 package io.durque.spring;
 
+import io.durque.Worker;
 import io.durque.WorkerObserver;
 import io.micrometer.core.instrument.Counter;
 import io.micrometer.core.instrument.MeterRegistry;
@@ -18,6 +19,13 @@ final class WorkerTelemetry implements WorkerObserver {
         this.meters = meters;
         this.unavailable = meters == null ? null : meters.counter("durque.unavailable");
         this.observations = observations;
+    }
+
+    void bind(Worker worker) {
+        if (meters != null) {
+            meters.gauge("durque.worker.limit", worker, Worker::limit);
+            meters.gauge("durque.worker.active", worker, Worker::active);
+        }
     }
 
     @Override
