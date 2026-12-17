@@ -29,4 +29,12 @@ Get(p, id, cut) ==
 \* Submission and fork share the (tenant,key) index. One fixed workflow and
 \* input; a different parent UUID or revision is still a conflicting request.
 ByKey(t, k) == {id \in DOMAIN runs : runs[id].tenant = t /\ runs[id].key = k}
+Write(p, t, k, origin) ==
+    IF p \notin Tenants THEN Denied(p)
+    ELSE IF p # t THEN <<403>>
+    ELSE IF origin # Root /\ (origin[1] \notin DOMAIN runs \/ runs[origin[1]].tenant # p
+                              \/ origin[2] > runs[origin[1]].rev) THEN <<404>>
+    ELSE IF ByKey(t, k) = {} THEN <<202, Len(runs) + 1>>
+    ELSE LET id == CHOOSE i \in ByKey(t, k) : TRUE
+         IN IF runs[id].origin = origin THEN <<202, id>> ELSE <<409>>
 =============================================================================
