@@ -25,4 +25,8 @@ Get(p, id, cut) ==
              owned == runs[id].tenant = p
          IN IF cached = tag /\ (CheckBefore304 => owned) THEN <<304, tag>>
             ELSE IF owned THEN <<200, tag>> ELSE <<404>>
+
+\* Submission and fork share the (tenant,key) index. One fixed workflow and
+\* input; a different parent UUID or revision is still a conflicting request.
+ByKey(t, k) == {id \in DOMAIN runs : runs[id].tenant = t /\ runs[id].key = k}
 =============================================================================
