@@ -50,4 +50,10 @@ Change(id) ==
     /\ runs[id].rev < 2
     /\ runs' = [runs EXCEPT ![id].rev = @ + 1]
     /\ UNCHANGED cached
+
+\* The caller can retain a learned validator across a commit or token switch.
+Remember(id, cut) ==
+    LET reply == Get(runs[id].tenant, id, cut) IN
+    /\ reply[1] = 200 /\ cached' = reply[2]
+    /\ UNCHANGED runs
 =============================================================================
