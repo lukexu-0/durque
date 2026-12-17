@@ -53,4 +53,20 @@ theorem noninterference {a b : List Row} {tenant : String}
     (matchesTag : Tag → Bool) : get a tenant id cut matchesTag = get b tenant id cut matchesTag := by
   unfold get
   rw [factor, factor, same]
+
+theorem notModified_iff (db : List Row) (tenant : String) (id : Nat) (cut : Option Nat)
+    (matchesTag : Tag → Bool) (tag : Tag) :
+    get db tenant id cut matchesTag = .notModified tag ↔
+      matchesTag tag = true ∧ ∃ r ∈ db, r.tenant = tenant ∧ r.tag = tag ∧
+        lookup db tenant id cut = some r := by
+  cases h : lookup db tenant id cut with
+  | none => simp [get, h]
+  | some r =>
+    have mem : r ∈ db := List.mem_of_find?_eq_some h
+    have owned : r.tenant = tenant := by
+      have hit := List.find?_some h
+      simp at hit
+      exact hit.1
+    simp [get, h]
+    split <;> grind
 end Durque.Isolation
