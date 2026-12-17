@@ -37,4 +37,12 @@ Write(p, t, k, origin) ==
     ELSE IF ByKey(t, k) = {} THEN <<202, Len(runs) + 1>>
     ELSE LET id == CHOOSE i \in ByKey(t, k) : TRUE
          IN IF runs[id].origin = origin THEN <<202, id>> ELSE <<409>>
+
+\* Only first publication mutates the index. Replays and denials are checked
+\* below as observations, without multiplying states by the last request.
+Publish(t, k, origin) ==
+    /\ Len(runs) < 3
+    /\ Write(t, t, k, origin) = <<202, Len(runs) + 1>>
+    /\ runs' = Append(runs, [tenant |-> t, key |-> k, rev |-> 1, origin |-> origin])
+    /\ UNCHANGED cached
 =============================================================================
