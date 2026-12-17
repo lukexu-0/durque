@@ -45,4 +45,9 @@ Publish(t, k, origin) ==
     /\ Write(t, t, k, origin) = <<202, Len(runs) + 1>>
     /\ runs' = Append(runs, [tenant |-> t, key |-> k, rev |-> 1, origin |-> origin])
     /\ UNCHANGED cached
+
+Change(id) ==
+    /\ runs[id].rev < 2
+    /\ runs' = [runs EXCEPT ![id].rev = @ + 1]
+    /\ UNCHANGED cached
 =============================================================================
