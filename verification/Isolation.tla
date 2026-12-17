@@ -9,4 +9,7 @@ Actors == Tenants \cup {"anonymous", "admin", "monitor"}
 Keys == {"order", "copy"}
 Ids == 1..3
 Cuts == 1..2
+Root == <<0, 0>>
+Origins == {Root} \cup (Ids \X Cuts)
+VARIABLES runs, cached
 =============================================================================
