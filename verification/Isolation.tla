@@ -14,4 +14,5 @@ Origins == {Root} \cup (Ids \X Cuts)
 VARIABLES runs, cached
 vars == <<runs, cached>>
 Init == runs = <<>> /\ cached = <<>>
+Denied(p) == IF p = "anonymous" THEN <<401>> ELSE <<403>>
 =============================================================================
