@@ -7,4 +7,6 @@ CONSTANT CheckBefore304
 Tenants == {"Shop", "shop"}
 Actors == Tenants \cup {"anonymous", "admin", "monitor"}
 Keys == {"order", "copy"}
+Ids == 1..3
+Cuts == 1..2
 =============================================================================
