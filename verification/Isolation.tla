@@ -12,4 +12,6 @@ Cuts == 1..2
 Root == <<0, 0>>
 Origins == {Root} \cup (Ids \X Cuts)
 VARIABLES runs, cached
+vars == <<runs, cached>>
+Init == runs = <<>> /\ cached = <<>>
 =============================================================================
