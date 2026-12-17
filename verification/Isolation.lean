@@ -45,4 +45,12 @@ private theorem factor (db : List Row) (tenant : String) (id : Nat) (cut : Optio
   | cons r rs ih =>
     unfold lookup projection at *
     by_cases h : r.tenant = tenant <;> cases e : target id cut r.toView <;> simp [h, e, ih]
+
+-- Arbitrary inserts, edits and removals outside this tenant and changes to private
+-- fields cannot affect status, validator or body. No bound on rows or principals.
+theorem noninterference {a b : List Row} {tenant : String}
+    (same : projection tenant a = projection tenant b) (id : Nat) (cut : Option Nat)
+    (matchesTag : Tag → Bool) : get a tenant id cut matchesTag = get b tenant id cut matchesTag := by
+  unfold get
+  rw [factor, factor, same]
 end Durque.Isolation
