@@ -15,4 +15,14 @@ VARIABLES runs, cached
 vars == <<runs, cached>>
 Init == runs = <<>> /\ cached = <<>>
 Denied(p) == IF p = "anonymous" THEN <<401>> ELSE <<403>>
+
+\* Only a successful GET returns a representation. Both 200 and 304 reveal
+\* the UUID and revision. The mutant bypasses just the tenant guard on a hit.
+Get(p, id, cut) ==
+    IF p \notin Tenants THEN Denied(p)
+    ELSE IF id \notin DOMAIN runs \/ cut > runs[id].rev THEN <<404>>
+    ELSE LET tag == <<id, IF cut = 0 THEN runs[id].rev ELSE cut>>
+             owned == runs[id].tenant = p
+         IN IF cached = tag /\ (CheckBefore304 => owned) THEN <<304, tag>>
+            ELSE IF owned THEN <<200, tag>> ELSE <<404>>
 =============================================================================
