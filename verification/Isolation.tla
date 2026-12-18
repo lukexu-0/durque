@@ -70,4 +70,11 @@ TenantIsolation ==
             /\ \A cut \in 0..2 : Get(p, id, cut) = failure
             /\ \A cut \in Cuts, k \in Keys : Write(p, p, k, <<id, cut>>) = failure
     /\ \A p \in Actors, t \in Tenants, k \in Keys : p # t => Write(p, t, k, Root) = Denied(p)
+
+ValidatorSafety ==
+    \A id \in DOMAIN runs, cut \in 0..2 :
+        LET r == runs[id]
+            tag == <<id, IF cut = 0 THEN r.rev ELSE cut>>
+        IN Get(r.tenant, id, cut) = IF cut > r.rev THEN <<404>>
+                                     ELSE <<IF tag = cached THEN 304 ELSE 200, tag>>
 =============================================================================
