@@ -77,4 +77,16 @@ ValidatorSafety ==
             tag == <<id, IF cut = 0 THEN r.rev ELSE cut>>
         IN Get(r.tenant, id, cut) = IF cut > r.rev THEN <<404>>
                                      ELSE <<IF tag = cached THEN 304 ELSE 200, tag>>
+
+ScopedKeys ==
+    /\ \A t \in Tenants, k \in Keys :
+        ByKey(t, k) = {} => Write(t, t, k, Root) = <<202, Len(runs) + 1>>
+    /\ \A id \in DOMAIN runs :
+        LET r == runs[id]
+            src == r.origin[1]
+        IN /\ ByKey(r.tenant, r.key) = {id}
+           /\ Write(r.tenant, r.tenant, r.key, r.origin) = <<202, id>>
+           /\ r.origin # Root => /\ src < id /\ runs[src].tenant = r.tenant
+                                  /\ r.origin[2] <= runs[src].rev
+                                  /\ Write(r.tenant, r.tenant, r.key, Root) = <<409>>
 =============================================================================
