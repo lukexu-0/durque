@@ -70,3 +70,4 @@ check Admission QuotaRespected
 witness Admission AdmissionStale QuotaRespected
 check Rotation WeightedPrefix
 check Publication NoLeakedPin
+check Isolation TenantIsolation
