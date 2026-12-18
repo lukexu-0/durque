@@ -56,4 +56,8 @@ Remember(id, cut) ==
     LET reply == Get(runs[id].tenant, id, cut) IN
     /\ reply[1] = 200 /\ cached' = reply[2]
     /\ UNCHANGED runs
+
+Next == \/ \E t \in Tenants, k \in Keys, o \in Origins : Publish(t, k, o)
+        \/ \E id \in DOMAIN runs : Change(id) \/ \E cut \in 0..2 : Remember(id, cut)
+        \/ cached # <<>> /\ cached' = <<>> /\ UNCHANGED runs
 =============================================================================
