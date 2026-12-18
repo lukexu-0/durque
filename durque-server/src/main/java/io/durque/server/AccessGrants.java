@@ -79,6 +79,15 @@ final class AccessGrants implements OpaqueTokenIntrospector {
         }
     }
 
+    @Override
+    public OAuth2AuthenticatedPrincipal introspect(String token) {
+        var principal = TOKEN.matcher(token).matches() ? principals.get(digest(token)) : null;
+        if (principal == null) {
+            throw new BadOpaqueTokenException("Invalid bearer token");
+        }
+        return principal;
+    }
+
     private static String digest(String token) {
         try {
             var sha256 = MessageDigest.getInstance("SHA-256");
