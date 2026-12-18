@@ -33,4 +33,25 @@ final class AccessGrants implements OpaqueTokenIntrospector {
                     Pattern.UNICODE_CHARACTER_CLASS);
 
     private final Map<String, OAuth2AuthenticatedPrincipal> principals = new HashMap<>();
+
+    private void add(String line, int number) {
+        var grant = GRANT.matcher(line);
+        if (!grant.matches()) {
+            throw new IllegalArgumentException("Invalid access grant at line " + number);
+        }
+        String tenant = grant.group("tenant");
+        if (tenant != null) {
+            Text.identifier(tenant, "tenant");
+        }
+        String role = tenant == null ? grant.group("service") : "TENANT";
+        String name = tenant == null ? role : tenant;
+        var principal =
+                new DefaultOAuth2AuthenticatedPrincipal(
+                        name,
+                        Map.of("sub", name),
+                        List.of(new SimpleGrantedAuthority("ROLE_" + role)));
+        if (principals.putIfAbsent(grant.group("digest"), principal) != null) {
+            throw new IllegalArgumentException("Duplicate access grant at line " + number);
+        }
+    }
 }
