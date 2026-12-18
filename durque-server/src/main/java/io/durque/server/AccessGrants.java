@@ -78,4 +78,13 @@ final class AccessGrants implements OpaqueTokenIntrospector {
             throw new IllegalArgumentException("Duplicate access grant at line " + number);
         }
     }
+
+    private static String digest(String token) {
+        try {
+            var sha256 = MessageDigest.getInstance("SHA-256");
+            return HexFormat.of().formatHex(sha256.digest(token.getBytes(US_ASCII)));
+        } catch (NoSuchAlgorithmException failure) {
+            throw new IllegalStateException("SHA-256 is unavailable", failure);
+        }
+    }
 }
