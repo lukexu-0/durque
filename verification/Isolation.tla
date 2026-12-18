@@ -60,4 +60,14 @@ Remember(id, cut) ==
 Next == \/ \E t \in Tenants, k \in Keys, o \in Origins : Publish(t, k, o)
         \/ \E id \in DOMAIN runs : Change(id) \/ \E cut \in 0..2 : Remember(id, cut)
         \/ cached # <<>> /\ cached' = <<>> /\ UNCHANGED runs
+
+\* A foreign UUID must look exactly like an absent UUID, even for a matching
+\* validator or a fork key already used by the caller. Roles are not hierarchical.
+TenantIsolation ==
+    /\ \A p \in Actors, id \in Ids :
+        (id \notin DOMAIN runs \/ runs[id].tenant # p) =>
+            LET failure == IF p \in Tenants THEN <<404>> ELSE Denied(p) IN
+            /\ \A cut \in 0..2 : Get(p, id, cut) = failure
+            /\ \A cut \in Cuts, k \in Keys : Write(p, p, k, <<id, cut>>) = failure
+    /\ \A p \in Actors, t \in Tenants, k \in Keys : p # t => Write(p, t, k, Root) = Denied(p)
 =============================================================================
