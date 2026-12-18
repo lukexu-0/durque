@@ -34,6 +34,30 @@ final class AccessGrants implements OpaqueTokenIntrospector {
 
     private final Map<String, OAuth2AuthenticatedPrincipal> principals = new HashMap<>();
 
+    AccessGrants(String location) throws IOException {
+        Path path = Path.of(location);
+        if (location.isBlank() || !Files.isRegularFile(path)) {
+            throw new IllegalArgumentException("durque.access-file must name a regular file");
+        }
+        try (var input = Files.newInputStream(path)) {
+            // Bound the actual read, including a growing file or an unterminated line.
+            byte[] bytes = input.readNBytes(MAX_BYTES + 1);
+            if (bytes.length > MAX_BYTES) {
+                throw new IllegalArgumentException("durque.access-file exceeds 1 MiB");
+            }
+            var source = new ByteArrayInputStream(bytes);
+            try (var reader =
+                    new LineNumberReader(new InputStreamReader(source, UTF_8.newDecoder()))) {
+                for (String line = reader.readLine(); line != null; line = reader.readLine()) {
+                    add(line, reader.getLineNumber());
+                }
+            }
+        }
+        if (principals.isEmpty()) {
+            throw new IllegalArgumentException("durque.access-file is empty");
+        }
+    }
+
     private void add(String line, int number) {
         var grant = GRANT.matcher(line);
         if (!grant.matches()) {
