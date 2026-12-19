@@ -30,4 +30,7 @@ class ApiRepresentations {
         "steps"
     })
     private interface Run {}
+
+    @JsonIncludeProperties({"name", "status", "attempt", "output", "route", "dueAt"})
+    private interface Step {}
 }
