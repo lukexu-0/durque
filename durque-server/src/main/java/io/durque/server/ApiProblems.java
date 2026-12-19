@@ -2,6 +2,7 @@ package io.durque.server;
 
 import io.durque.DurqueException;
 import io.durque.IdempotencyConflictException;
+import java.sql.SQLException;
 import java.util.NoSuchElementException;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
@@ -13,7 +14,6 @@ import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.context.request.WebRequest;
 import org.springframework.web.servlet.mvc.method.annotation.ResponseEntityExceptionHandler;
-import tools.jackson.databind.exc.ValueInstantiationException;
 
 @RestControllerAdvice
 final class ApiProblems extends ResponseEntityExceptionHandler {
@@ -23,13 +23,7 @@ final class ApiProblems extends ResponseEntityExceptionHandler {
             HttpHeaders headers,
             HttpStatusCode status,
             WebRequest request) {
-        // Record constructors enforce the same constraints as the SDK. Never expose parser
-        // internals.
-        String detail =
-                failure.getCause() instanceof ValueInstantiationException creation
-                                && creation.getCause() instanceof IllegalArgumentException invalid
-                        ? invalid.getMessage()
-                        : "Expected a JSON object with all required fields and valid types.";
+        String detail = "Expected a JSON object with all required fields and valid types.";
         return handleExceptionInternal(
                 failure,
                 ProblemDetail.forStatusAndDetail(status, detail),
@@ -39,23 +33,29 @@ final class ApiProblems extends ResponseEntityExceptionHandler {
     }
 
     @ExceptionHandler(IllegalArgumentException.class)
-    ProblemDetail invalid(IllegalArgumentException failure) {
-        return ProblemDetail.forStatusAndDetail(HttpStatus.BAD_REQUEST, failure.getMessage());
+    ProblemDetail invalid() {
+        return ProblemDetail.forStatusAndDetail(
+                HttpStatus.BAD_REQUEST, "Invalid request parameters");
     }
 
     @ExceptionHandler(NoSuchElementException.class)
-    ProblemDetail missing(NoSuchElementException failure) {
-        return ProblemDetail.forStatusAndDetail(HttpStatus.NOT_FOUND, failure.getMessage());
+    ProblemDetail missing() {
+        // Identical response for nonexistent and out-of-scope resources.
+        return ProblemDetail.forStatusAndDetail(HttpStatus.NOT_FOUND, "Resource not found");
     }
 
     @ExceptionHandler(IdempotencyConflictException.class)
-    ProblemDetail conflict(IdempotencyConflictException failure) {
-        return ProblemDetail.forStatusAndDetail(HttpStatus.CONFLICT, failure.getMessage());
+    ProblemDetail conflict() {
+        return ProblemDetail.forStatusAndDetail(
+                HttpStatus.CONFLICT, "This key identifies a different request");
     }
 
     @ExceptionHandler(DurqueException.class)
     ProblemDetail unavailable(DurqueException failure) {
-        logger.error("Workflow store operation failed", failure);
+        // A driver exception can include a row, a constraint value or the query itself.
+        String state =
+                failure.getCause() instanceof SQLException sql ? sql.getSQLState() : "unknown";
+        logger.error("Workflow store operation failed (SQLSTATE " + state + ")");
         return ProblemDetail.forStatusAndDetail(
                 HttpStatus.SERVICE_UNAVAILABLE,
                 "The workflow store could not confirm this operation. Retry with the same request key.");
