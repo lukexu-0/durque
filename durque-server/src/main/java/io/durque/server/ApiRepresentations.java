@@ -36,4 +36,15 @@ class ApiRepresentations {
 
     @JsonIncludeProperties({"revision", "at", "event", "step"})
     private interface Event {}
+
+    @Bean
+    static JsonMapperBuilderCustomizer publicViews() {
+        // RunView uses an immutable map with JVM-dependent iteration order. Strong validators
+        // must describe identical bytes across API replicas serving the same revision.
+        return builder ->
+                builder.enable(SerializationFeature.ORDER_MAP_ENTRIES_BY_KEYS)
+                        .addMixIn(RunView.class, Run.class)
+                        .addMixIn(StepView.class, Step.class)
+                        .addMixIn(HistoryEntry.class, Event.class);
+    }
 }
