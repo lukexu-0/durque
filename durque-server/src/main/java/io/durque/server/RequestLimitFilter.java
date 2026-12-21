@@ -47,5 +47,10 @@ final class RequestLimitFilter extends OncePerRequestFilter {
         BodyStream(byte[] body) {
             input = new ByteArrayInputStream(body);
         }
+
+        @Override
+        public boolean isFinished() {
+            return input.available() == 0;
+        }
     }
 }
