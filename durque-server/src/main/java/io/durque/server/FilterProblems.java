@@ -20,4 +20,10 @@ final class FilterProblems {
                     .writerFor(ProblemDetail.class);
 
     private FilterProblems() {}
+
+    static void write(HttpServletResponse response, HttpStatus status) throws IOException {
+        response.setStatus(status.value());
+        response.setContentType(MediaType.APPLICATION_PROBLEM_JSON_VALUE);
+        WRITER.writeValue(response.getOutputStream(), ProblemDetail.forStatus(status));
+    }
 }
