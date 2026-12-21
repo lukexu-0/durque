@@ -26,6 +26,11 @@ final class RequestLimitFilter extends OncePerRequestFilter {
             super(request);
             input = new BodyStream(body);
         }
+
+        @Override
+        public ServletInputStream getInputStream() {
+            return input;
+        }
     }
 
     private static final class BodyStream extends ServletInputStream {
