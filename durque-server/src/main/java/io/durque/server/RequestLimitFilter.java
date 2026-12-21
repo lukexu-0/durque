@@ -1,0 +1,34 @@
+package io.durque.server;
+
+import jakarta.servlet.FilterChain;
+import jakarta.servlet.ReadListener;
+import jakarta.servlet.ServletException;
+import jakarta.servlet.ServletInputStream;
+import jakarta.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.HttpServletRequestWrapper;
+import jakarta.servlet.http.HttpServletResponse;
+import java.io.BufferedReader;
+import java.io.ByteArrayInputStream;
+import java.io.IOException;
+import java.io.InputStreamReader;
+import java.nio.charset.StandardCharsets;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpStatus;
+import org.springframework.web.filter.OncePerRequestFilter;
+
+final class RequestLimitFilter extends OncePerRequestFilter {
+    private static final int MAX_BYTES = 1 << 20;
+
+    private static final class BufferedRequest extends HttpServletRequestWrapper {
+        private final ServletInputStream input;
+
+        BufferedRequest(HttpServletRequest request, byte[] body) {
+            super(request);
+            input = new BodyStream(body);
+        }
+    }
+
+    private static final class BodyStream extends ServletInputStream {
+        private final ByteArrayInputStream input;
+    }
+}
