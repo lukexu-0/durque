@@ -19,6 +19,59 @@ import org.springframework.web.filter.OncePerRequestFilter;
 final class RequestLimitFilter extends OncePerRequestFilter {
     private static final int MAX_BYTES = 1 << 20;
 
+    @Override
+    protected void doFilterInternal(
+            HttpServletRequest request, HttpServletResponse response, FilterChain chain)
+            throws IOException, ServletException {
+        long length = request.getContentLengthLong();
+        if (length > MAX_BYTES) {
+            FilterProblems.write(response, HttpStatus.CONTENT_TOO_LARGE);
+            return;
+        }
+        if (request.getHeader(HttpHeaders.CONTENT_ENCODING) != null) {
+            var encodings = request.getHeaders(HttpHeaders.CONTENT_ENCODING);
+            while (encodings.hasMoreElements()) {
+                if (!"identity".equalsIgnoreCase(encodings.nextElement().trim())) {
+                    FilterProblems.write(response, HttpStatus.UNSUPPORTED_MEDIA_TYPE);
+                    return;
+                }
+            }
+        }
+
+        if ("GET".equals(request.getMethod())) {
+            // Even a conditional read cannot carry a payload. Reject chunked framing
+            // without buffering it, and check unknown-length HTTP/2 bodies at most one byte.
+            if (length > 0
+                    || request.getHeader(HttpHeaders.TRANSFER_ENCODING) != null
+                    || (length < 0 && request.getInputStream().read() != -1)) {
+                FilterProblems.write(response, HttpStatus.BAD_REQUEST);
+            } else {
+                chain.doFilter(request, response);
+            }
+            return;
+        }
+
+        // The container frames fixed-length bodies. Leave them on the normal streaming path.
+        if (length >= 0 && request.getHeader(HttpHeaders.TRANSFER_ENCODING) == null) {
+            chain.doFilter(request, response);
+            return;
+        }
+
+        // Determine the size before Jackson can reject a prefix or accept a complete first root.
+        byte[] body;
+        try {
+            body = request.getInputStream().readNBytes(MAX_BYTES + 1);
+        } catch (IOException invalidBody) {
+            FilterProblems.write(response, HttpStatus.BAD_REQUEST);
+            return;
+        }
+        if (body.length > MAX_BYTES) {
+            FilterProblems.write(response, HttpStatus.CONTENT_TOO_LARGE);
+            return;
+        }
+        chain.doFilter(new BufferedRequest(request, body), response);
+    }
+
     private static final class BufferedRequest extends HttpServletRequestWrapper {
         private final ServletInputStream input;
 
