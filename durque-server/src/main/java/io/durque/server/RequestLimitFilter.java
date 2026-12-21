@@ -52,5 +52,10 @@ final class RequestLimitFilter extends OncePerRequestFilter {
         public boolean isFinished() {
             return input.available() == 0;
         }
+
+        @Override
+        public boolean isReady() {
+            return true;
+        }
     }
 }
