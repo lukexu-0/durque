@@ -57,5 +57,10 @@ final class RequestLimitFilter extends OncePerRequestFilter {
         public boolean isReady() {
             return true;
         }
+
+        @Override
+        public void setReadListener(ReadListener listener) {
+            throw new IllegalStateException("Request bodies are read synchronously");
+        }
     }
 }
