@@ -49,6 +49,11 @@ final class RequestLimitFilter extends OncePerRequestFilter {
         }
 
         @Override
+        public int read() {
+            return input.read();
+        }
+
+        @Override
         public boolean isFinished() {
             return input.available() == 0;
         }
