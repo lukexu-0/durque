@@ -40,4 +40,21 @@ final class ServerSecurity {
                         principal, null, principal.getAuthorities()));
         return new ProviderManager(provider);
     }
+
+    private static BearerTokenAuthenticationConverter headerOnly() {
+        var resolver = new DefaultBearerTokenResolver();
+        var converter = new BearerTokenAuthenticationConverter();
+        converter.setBearerTokenResolver(request -> {
+            var headers = request.getHeaders(HttpHeaders.AUTHORIZATION);
+            if (!headers.hasMoreElements()) {
+                return null;
+            }
+            headers.nextElement();
+            if (headers.hasMoreElements()) {
+                throw new InvalidBearerTokenException("Ambiguous authorization");
+            }
+            return resolver.resolve(request);
+        });
+        return converter;
+    }
 }
