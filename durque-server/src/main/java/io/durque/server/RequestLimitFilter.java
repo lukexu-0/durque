@@ -54,6 +54,11 @@ final class RequestLimitFilter extends OncePerRequestFilter {
         }
 
         @Override
+        public int read(byte[] bytes, int offset, int length) {
+            return input.read(bytes, offset, length);
+        }
+
+        @Override
         public boolean isFinished() {
             return input.available() == 0;
         }
