@@ -43,5 +43,9 @@ final class RequestLimitFilter extends OncePerRequestFilter {
 
     private static final class BodyStream extends ServletInputStream {
         private final ByteArrayInputStream input;
+
+        BodyStream(byte[] body) {
+            input = new ByteArrayInputStream(body);
+        }
     }
 }
