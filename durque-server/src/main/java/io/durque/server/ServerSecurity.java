@@ -41,6 +41,57 @@ final class ServerSecurity {
         return new ProviderManager(provider);
     }
 
+    @Bean
+    SecurityFilterChain accessRules(HttpSecurity http, AuthenticationManager tokens) {
+        AuthenticationEntryPoint challenge =
+                (request, response, failure) -> {
+                    response.setHeader(HttpHeaders.WWW_AUTHENTICATE, "Bearer");
+                    FilterProblems.write(response, HttpStatus.UNAUTHORIZED);
+                };
+        // Install the resource server's bearer filter without publishing OAuth discovery routes.
+        var bearer = new BearerTokenAuthenticationFilter(tokens, headerOnly());
+        bearer.setAuthenticationEntryPoint(challenge);
+        return http.csrf(AbstractHttpConfigurer::disable)
+                .logout(AbstractHttpConfigurer::disable)
+                .sessionManagement(s -> s.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
+                .requestCache(AbstractHttpConfigurer::disable)
+                // Spring's default cache writer skips 304 responses.
+                .headers(headers ->
+                        headers.cacheControl(cache -> cache.disable())
+                                .addHeaderWriter((request, response) ->
+                                        response.setHeader(HttpHeaders.CACHE_CONTROL, "no-store")))
+                .addFilter(bearer)
+                .exceptionHandling(errors ->
+                        errors.authenticationEntryPoint(challenge)
+                                .accessDeniedHandler((request, response, failure) ->
+                                        FilterProblems.write(response, HttpStatus.FORBIDDEN)))
+                .authorizeHttpRequests(rules ->
+                        rules.dispatcherTypeMatchers(DispatcherType.ERROR)
+                                .permitAll()
+                                .requestMatchers(GET, "/actuator/health")
+                                .permitAll()
+                                .requestMatchers(GET, "/actuator/prometheus")
+                                .hasRole("MONITOR")
+                                .requestMatchers(
+                                        PUT,
+                                        "/api/v1/tenants/{name}",
+                                        "/api/v1/tenants/{name}/admission",
+                                        "/api/v1/buckets/{name}")
+                                .hasRole("ADMIN")
+                                .requestMatchers(POST, "/api/v1/runs", "/api/v1/runs/{id}/forks")
+                                .hasRole("TENANT")
+                                .requestMatchers(
+                                        GET,
+                                        "/api/v1/runs/{id}",
+                                        "/api/v1/runs/{id}/history",
+                                        "/api/v1/runs/{id}/revisions/{revision}")
+                                .hasRole("TENANT")
+                                .anyRequest()
+                                .denyAll())
+                .addFilterAfter(new RequestLimitFilter(), AuthorizationFilter.class)
+                .build();
+    }
+
     private static BearerTokenAuthenticationConverter headerOnly() {
         var resolver = new DefaultBearerTokenResolver();
         var converter = new BearerTokenAuthenticationConverter();
