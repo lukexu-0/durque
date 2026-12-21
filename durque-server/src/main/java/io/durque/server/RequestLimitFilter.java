@@ -31,6 +31,14 @@ final class RequestLimitFilter extends OncePerRequestFilter {
         public ServletInputStream getInputStream() {
             return input;
         }
+
+        @Override
+        public BufferedReader getReader() throws IOException {
+            String encoding = getCharacterEncoding();
+            return new BufferedReader(
+                    new InputStreamReader(
+                            input, encoding == null ? StandardCharsets.UTF_8.name() : encoding));
+        }
     }
 
     private static final class BodyStream extends ServletInputStream {
