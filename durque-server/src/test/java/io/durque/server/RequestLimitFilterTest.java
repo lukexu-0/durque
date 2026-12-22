@@ -53,4 +53,16 @@ class RequestLimitFilterTest {
         request.setContent(body);
         return request;
     }
+
+    private static void assertProblem(MockHttpServletRequest request, int status) throws Exception {
+        var response = new MockHttpServletResponse();
+        var chain = new MockFilterChain();
+        new RequestLimitFilter().doFilter(request, response, chain);
+        assertThat(chain.getRequest()).isNull();
+        assertThat(response.getStatus()).isEqualTo(status);
+        assertThat(response.getContentType()).startsWith(MediaType.APPLICATION_PROBLEM_JSON_VALUE);
+        String body = response.getContentAsString();
+        assertThat(body).hasSizeLessThan(512).doesNotContain("private-data");
+        assertThat(JsonMapper.shared().readTree(body).path("status").intValue()).isEqualTo(status);
+    }
 }
