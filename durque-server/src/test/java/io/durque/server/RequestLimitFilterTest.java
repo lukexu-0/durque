@@ -80,6 +80,15 @@ class RequestLimitFilterTest {
                 .isEqualTo(new TenantPolicy(4, 7));
     }
 
+    @Test
+    void aSecondEncodingHeaderCannotHideCompression() throws Exception {
+        var request = new MockHttpServletRequest("POST", "/api/v1/runs");
+        request.addHeader(HttpHeaders.CONTENT_ENCODING, "identity");
+        request.addHeader(HttpHeaders.CONTENT_ENCODING, "gzip");
+        request.setContent(SUBMISSION.getBytes(StandardCharsets.UTF_8));
+        assertProblem(request, 415);
+    }
+
     private static MockHttpServletRequest chunked(String method, String uri, byte[] body) {
         var request =
                 new MockHttpServletRequest(method, uri) {
