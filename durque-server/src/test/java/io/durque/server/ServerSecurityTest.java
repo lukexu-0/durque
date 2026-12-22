@@ -85,4 +85,26 @@ class ServerSecurityTest {
     void close() {
         context.close();
     }
+
+    private static void denied(MvcResult result, int status) throws IOException {
+        MockHttpServletResponse response = result.getResponse();
+        assertThat(result.getRequest().getAttribute(SUBJECT)).isNull();
+        assertThat(response.getStatus())
+                .as("%s %s", result.getRequest().getMethod(), result.getRequest().getRequestURI())
+                .isEqualTo(status);
+        assertThat(response.getContentType()).startsWith(MediaType.APPLICATION_PROBLEM_JSON_VALUE);
+        if (!HEAD.matches(result.getRequest().getMethod())) {
+            assertThat(response.getContentAsString())
+                    .doesNotContain(TOKEN, ADMIN_KEY, MONITOR_KEY, COLLIDING_NAME_KEY);
+            assertThat(
+                            JsonMapper.shared()
+                                    .readTree(response.getContentAsByteArray())
+                                    .path("status")
+                                    .intValue())
+                    .isEqualTo(status);
+        }
+        if (status == 401) {
+            assertThat(response.getHeader(HttpHeaders.WWW_AUTHENTICATE)).isEqualTo("Bearer");
+        }
+    }
 }
