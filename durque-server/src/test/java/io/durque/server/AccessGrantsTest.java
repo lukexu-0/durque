@@ -86,6 +86,20 @@ class AccessGrantsTest {
     }
 
     @Test
+    void requiresANonemptyRegularFileOfBoundedSize() throws IOException {
+        for (String path :
+                List.of("", " ", directory.toString(), directory.resolve("missing").toString())) {
+            assertThatThrownBy(() -> new AccessGrants(path))
+                    .isInstanceOf(IllegalArgumentException.class);
+        }
+        assertThatThrownBy(() -> load("")).isInstanceOf(IllegalArgumentException.class);
+        Path file = Files.write(directory.resolve("large"), new byte[1_048_577]);
+        assertThatThrownBy(() -> new AccessGrants(file.toString()))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("1 MiB");
+    }
+
+    @Test
     void malformedUtf8CannotSilentlyChangeTheTenant() throws IOException {
         Path file = Files.writeString(directory.resolve("bad"), OLD_DIGEST + " TENANT shop");
         Files.write(file, new byte[] {(byte) 0xc3}, APPEND);
