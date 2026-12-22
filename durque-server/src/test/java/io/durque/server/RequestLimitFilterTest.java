@@ -89,6 +89,20 @@ class RequestLimitFilterTest {
         assertProblem(request, 415);
     }
 
+    @Test
+    void unreadableChunksAreNotDispatchedAsAnEmptyRequest() throws Exception {
+        var stream = new DelegatingServletInputStream(InputStream.nullInputStream());
+        stream.close();
+        var request =
+                new MockHttpServletRequest("POST", "/api/v1/runs") {
+                    @Override
+                    public ServletInputStream getInputStream() {
+                        return stream;
+                    }
+                };
+        assertProblem(request, 400);
+    }
+
     private static MockHttpServletRequest chunked(String method, String uri, byte[] body) {
         var request =
                 new MockHttpServletRequest(method, uri) {
