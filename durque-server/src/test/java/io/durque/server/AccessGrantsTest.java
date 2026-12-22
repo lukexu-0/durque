@@ -23,4 +23,12 @@ class AccessGrantsTest {
             "a0fab1377f49a759b57f63318262ebe89fabfc990e8e93ceac2984561482b9d4";
 
     @TempDir Path directory;
+
+    @Test
+    void malformedUtf8CannotSilentlyChangeTheTenant() throws IOException {
+        Path file = Files.writeString(directory.resolve("bad"), OLD_DIGEST + " TENANT shop");
+        Files.write(file, new byte[] {(byte) 0xc3}, APPEND);
+        assertThatThrownBy(() -> new AccessGrants(file.toString()))
+                .isInstanceOf(CharacterCodingException.class);
+    }
 }
