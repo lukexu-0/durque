@@ -25,6 +25,22 @@ class RequestLimitFilterTest {
             {"tenant":"shop","workflow":"order","version":1,"key":"42","input":"private-data"}
             """;
 
+    @Test
+    void chunkedPolicyEndingExactlyAtTheLimitReachesTheReaderIntact() throws Exception {
+        byte[] policy = "{\"weight\":4,\"maxInFlight\":7}".getBytes(StandardCharsets.UTF_8);
+        byte[] body = new byte[ONE_MIB];
+        int offset = body.length - policy.length;
+        Arrays.fill(body, 0, offset, (byte) ' ');
+        System.arraycopy(policy, 0, body, offset, policy.length);
+        var request = chunked("PUT", "/api/v1/tenants/shop", body);
+        request.addHeader(HttpHeaders.CONTENT_ENCODING, "identity");
+        var chain = new MockFilterChain();
+        new RequestLimitFilter().doFilter(request, new MockHttpServletResponse(), chain);
+        var input = chain.getRequest().getInputStream();
+        assertThat(JsonMapper.shared().readValue(input, TenantPolicy.class))
+                .isEqualTo(new TenantPolicy(4, 7));
+    }
+
     private static MockHttpServletRequest chunked(String method, String uri, byte[] body) {
         var request =
                 new MockHttpServletRequest(method, uri) {
