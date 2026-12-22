@@ -31,4 +31,8 @@ class AccessGrantsTest {
         assertThatThrownBy(() -> new AccessGrants(file.toString()))
                 .isInstanceOf(CharacterCodingException.class);
     }
+
+    private AccessGrants load(String text) throws IOException {
+        return new AccessGrants(Files.writeString(directory.resolve("access"), text).toString());
+    }
 }
