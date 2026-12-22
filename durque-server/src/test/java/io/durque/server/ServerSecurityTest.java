@@ -86,6 +86,60 @@ class ServerSecurityTest {
         context.close();
     }
 
+    @Test
+    void eachMethodAndPathHasAnExplicitRoleEvenOnAWorker() throws Exception {
+        record Endpoint(HttpMethod method, String path, String role) {}
+        record Caller(String role, String name, String token) {}
+        var callers =
+                List.of(
+                        new Caller("public", "anonymous", null),
+                        new Caller("TENANT", "Shop-東京", TOKEN),
+                        new Caller("TENANT", "ADMIN", COLLIDING_NAME_KEY),
+                        new Caller("ADMIN", "ADMIN", ADMIN_KEY),
+                        new Caller("MONITOR", "MONITOR", MONITOR_KEY));
+        for (var route :
+                List.of(
+                        new Endpoint(GET, "/actuator/health", "public"),
+                        new Endpoint(GET, "/actuator/prometheus", "MONITOR"),
+                        new Endpoint(POST, RUNS, "TENANT"),
+                        new Endpoint(GET, RUN, "TENANT"),
+                        new Endpoint(GET, RUN + "/history", "TENANT"),
+                        new Endpoint(GET, RUN + "/revisions/1", "TENANT"),
+                        new Endpoint(POST, RUN + "/forks", "TENANT"),
+                        new Endpoint(PUT, "/api/v1/tenants/shop", "ADMIN"),
+                        new Endpoint(PUT, "/api/v1/tenants/shop/admission", "ADMIN"),
+                        new Endpoint(PUT, "/api/v1/buckets/mail", "ADMIN"),
+                        new Endpoint(GET, RUNS, null),
+                        new Endpoint(POST, RUN + "/history", null),
+                        new Endpoint(GET, "/api/v1/tenants/shop", null),
+                        new Endpoint(HEAD, "/actuator/health", null),
+                        new Endpoint(GET, "/actuator/health/db", null),
+                        new Endpoint(GET, "/.well-known/oauth-protected-resource", null),
+                        new Endpoint(GET, "/error", null),
+                        new Endpoint(POST, "/logout", null))) {
+            for (var caller : callers) {
+                var call = request(route.method(), route.path());
+                if (caller.token() != null) {
+                    call.header(AUTHORIZATION, "Bearer " + caller.token());
+                }
+                var result = http.perform(call).andReturn();
+                assertThat(result.getRequest().getSession(false)).isNull();
+                assertThat(result.getResponse().getHeader(HttpHeaders.CACHE_CONTROL))
+                        .contains("no-store");
+                if ("public".equals(route.role()) || caller.role().equals(route.role())) {
+                    assertThat(result.getRequest().getAttribute(SUBJECT))
+                            .as("%s", route)
+                            .isEqualTo(caller.name());
+                    if (route.path().startsWith("/api/")) {
+                        assertThat(result.getResponse().getStatus()).isEqualTo(404);
+                    }
+                } else {
+                    denied(result, caller.token() == null ? 401 : 403);
+                }
+            }
+        }
+    }
+
     private static void denied(MvcResult result, int status) throws IOException {
         MockHttpServletResponse response = result.getResponse();
         assertThat(result.getRequest().getAttribute(SUBJECT)).isNull();
