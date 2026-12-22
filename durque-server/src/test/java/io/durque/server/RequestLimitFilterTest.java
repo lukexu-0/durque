@@ -55,6 +55,15 @@ class RequestLimitFilterTest {
         assertProblem(request, 413);
     }
 
+    @ParameterizedTest
+    @ValueSource(strings = {SUBMISSION, SUBMISSION + "{}", "{\"input\":\"private-data"})
+    void chunkedOverflowPrecedesParsingEvenAfterACompleteRoot(String prefix) throws Exception {
+        byte[] start = prefix.getBytes(StandardCharsets.UTF_8);
+        byte[] body = Arrays.copyOf(start, ONE_MIB + 1);
+        Arrays.fill(body, start.length, body.length, (byte) ' ');
+        assertProblem(chunked("POST", "/api/v1/runs", body), 413);
+    }
+
     @Test
     void chunkedPolicyEndingExactlyAtTheLimitReachesTheReaderIntact() throws Exception {
         byte[] policy = "{\"weight\":4,\"maxInFlight\":7}".getBytes(StandardCharsets.UTF_8);
