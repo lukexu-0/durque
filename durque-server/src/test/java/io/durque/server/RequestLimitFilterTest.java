@@ -26,6 +26,19 @@ class RequestLimitFilterTest {
             """;
 
     @Test
+    void conditionalReadsCannotBypassTheBodyPolicy() throws Exception {
+        var request = new MockHttpServletRequest("GET", "/api/v1/runs/abc");
+        request.addHeader(HttpHeaders.IF_NONE_MATCH, "*");
+        request.setContent(new byte[ONE_MIB + 1]);
+        assertProblem(request, 413);
+        request.setContent(new byte[1]);
+        assertProblem(request, 400);
+        request.addHeader(HttpHeaders.CONTENT_ENCODING, "gzip");
+        assertProblem(request, 415);
+        assertProblem(chunked("GET", "/api/v1/runs/abc", new byte[1]), 400);
+    }
+
+    @Test
     void chunkedPolicyEndingExactlyAtTheLimitReachesTheReaderIntact() throws Exception {
         byte[] policy = "{\"weight\":4,\"maxInFlight\":7}".getBytes(StandardCharsets.UTF_8);
         byte[] body = new byte[ONE_MIB];
