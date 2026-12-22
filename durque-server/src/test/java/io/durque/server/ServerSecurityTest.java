@@ -49,4 +49,35 @@ class ServerSecurityTest {
     private final AnnotationConfigWebApplicationContext context =
             new AnnotationConfigWebApplicationContext();
     private MockMvc http;
+
+    @BeforeAll
+    void workerWithoutApiControllers(@TempDir Path directory) throws IOException {
+        Path grants =
+                Files.writeString(
+                        directory.resolve("access"),
+                        """
+                        ffe054fe7ae0cb6dc65c3af9b61d5209f439851db43d0ba5997337df154668eb TENANT Shop-東京
+                        a0fab1377f49a759b57f63318262ebe89fabfc990e8e93ceac2984561482b9d4 ADMIN
+                        52b6419d27bd7f547cee3b92f8c17a908b8a49601ecbec161e5030de1dfe9e0a MONITOR
+                        d91323a5298f3b9f814db29efaa271f24fbdccedfdd062491b8abc8e07b7fb69 TENANT ADMIN
+                        """);
+        context.setServletContext(new MockServletContext());
+        TestPropertySourceUtils.addInlinedPropertiesToEnvironment(
+                context, "durque.access-file=" + grants);
+        context.register(ServerSecurity.class);
+        context.refresh();
+        Filter security = context.getBean("springSecurityFilterChain", Filter.class);
+        Filter observe =
+                (request, response, chain) -> {
+                    var user = (Authentication) ((HttpServletRequest) request).getUserPrincipal();
+                    if (user != null) {
+                        assertThat(user.getCredentials()).isNull();
+                        assertThat(user.toString())
+                                .doesNotContain(TOKEN, ADMIN_KEY, MONITOR_KEY, COLLIDING_NAME_KEY);
+                    }
+                    request.setAttribute(SUBJECT, user == null ? "anonymous" : user.getName());
+                    chain.doFilter(request, response);
+                };
+        http = MockMvcBuilders.webAppContextSetup(context).addFilters(security, observe).build();
+    }
 }
