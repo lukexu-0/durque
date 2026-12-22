@@ -1,0 +1,27 @@
+package io.durque.server;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+import io.durque.TenantPolicy;
+import jakarta.servlet.ServletInputStream;
+import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
+import java.util.Arrays;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.MediaType;
+import org.springframework.mock.web.DelegatingServletInputStream;
+import org.springframework.mock.web.MockFilterChain;
+import org.springframework.mock.web.MockHttpServletRequest;
+import org.springframework.mock.web.MockHttpServletResponse;
+import tools.jackson.databind.json.JsonMapper;
+
+class RequestLimitFilterTest {
+    private static final int ONE_MIB = 1_048_576;
+    private static final String SUBMISSION =
+            """
+            {"tenant":"shop","workflow":"order","version":1,"key":"42","input":"private-data"}
+            """;
+}
