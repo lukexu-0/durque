@@ -25,6 +25,28 @@ class AccessGrantsTest {
     @TempDir Path directory;
 
     @Test
+    void rotationAllowsOverlapAndRevokesTheRemovedKeyOnRestart() throws IOException {
+        String tenant = "Shop-東京";
+        String grant = " TENANT " + tenant;
+        var overlap = load(OLD_DIGEST + grant + "\r\n" + NEW_DIGEST + grant + "\n");
+        for (String token : List.of(OLD, NEW)) {
+            var principal = overlap.introspect(token);
+            assertThat(principal.getName()).isEqualTo(tenant);
+            assertThat(principal.getAuthorities())
+                    .extracting(GrantedAuthority::getAuthority)
+                    .containsExactly("ROLE_TENANT");
+            assertThat(principal.toString()).doesNotContain(token, OLD_DIGEST, NEW_DIGEST);
+        }
+        var rotated = load(NEW_DIGEST + grant);
+        assertThat(rotated.introspect(NEW).getName()).isEqualTo(tenant);
+        for (String revoked : List.of(OLD, NEW_DIGEST, OLD_DIGEST)) {
+            assertThatThrownBy(() -> rotated.introspect(revoked))
+                    .isInstanceOf(BadOpaqueTokenException.class)
+                    .hasMessageNotContaining(revoked);
+        }
+    }
+
+    @Test
     void malformedUtf8CannotSilentlyChangeTheTenant() throws IOException {
         Path file = Files.writeString(directory.resolve("bad"), OLD_DIGEST + " TENANT shop");
         Files.write(file, new byte[] {(byte) 0xc3}, APPEND);
