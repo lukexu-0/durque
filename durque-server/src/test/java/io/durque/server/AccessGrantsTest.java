@@ -55,6 +55,37 @@ class AccessGrantsTest {
     }
 
     @Test
+    void oneBadGrantRejectsTheWholeFileWithoutQuotingTheLine() {
+        for (String bad :
+                List.of(
+                        "",
+                        "# comment",
+                        OLD_DIGEST + " ADMIN",
+                        OLD_DIGEST + " TENANT other",
+                        NEW_DIGEST.substring(1) + " ADMIN",
+                        NEW_DIGEST + "0 ADMIN",
+                        "G" + NEW_DIGEST.substring(1) + " ADMIN",
+                        "A" + NEW_DIGEST.substring(1) + " MONITOR",
+                        NEW_DIGEST + " ROOT",
+                        NEW_DIGEST + " tenant shop",
+                        NEW_DIGEST + " TENANT",
+                        NEW_DIGEST + " TENANT ",
+                        NEW_DIGEST + " TENANT a b",
+                        NEW_DIGEST + " TENANT a\u0000b",
+                        NEW_DIGEST + " TENANT " + "x".repeat(129),
+                        NEW_DIGEST + " ADMIN shop",
+                        NEW_DIGEST + " MONITOR shop",
+                        NEW_DIGEST + "\tADMIN",
+                        NEW_DIGEST + "  MONITOR",
+                        NEW_DIGEST + " ADMIN ")) {
+            assertThatThrownBy(() -> load(OLD_DIGEST + " ADMIN\n" + bad + "\n"))
+                    .isInstanceOf(IllegalArgumentException.class)
+                    .hasMessageNotContaining(OLD_DIGEST)
+                    .hasMessageNotContaining(NEW_DIGEST);
+        }
+    }
+
+    @Test
     void malformedUtf8CannotSilentlyChangeTheTenant() throws IOException {
         Path file = Files.writeString(directory.resolve("bad"), OLD_DIGEST + " TENANT shop");
         Files.write(file, new byte[] {(byte) 0xc3}, APPEND);
