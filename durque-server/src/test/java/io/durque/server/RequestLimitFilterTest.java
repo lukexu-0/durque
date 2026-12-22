@@ -24,4 +24,17 @@ class RequestLimitFilterTest {
             """
             {"tenant":"shop","workflow":"order","version":1,"key":"42","input":"private-data"}
             """;
+
+    private static MockHttpServletRequest chunked(String method, String uri, byte[] body) {
+        var request =
+                new MockHttpServletRequest(method, uri) {
+                    @Override
+                    public int getContentLength() {
+                        return -1;
+                    }
+                };
+        request.addHeader(HttpHeaders.TRANSFER_ENCODING, "chunked");
+        request.setContent(body);
+        return request;
+    }
 }
