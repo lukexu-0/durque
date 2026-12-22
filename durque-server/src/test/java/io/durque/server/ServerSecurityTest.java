@@ -80,4 +80,9 @@ class ServerSecurityTest {
                 };
         http = MockMvcBuilders.webAppContextSetup(context).addFilters(security, observe).build();
     }
+
+    @AfterAll
+    void close() {
+        context.close();
+    }
 }
