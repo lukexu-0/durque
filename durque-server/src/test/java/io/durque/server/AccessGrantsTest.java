@@ -47,6 +47,14 @@ class AccessGrantsTest {
     }
 
     @Test
+    void evenARegisteredDigestCannotAuthorizeNonCanonicalTokenText() throws IOException {
+        // SHA-256 of 64 capital As, not of their decoded hex bytes.
+        var grants = load("d53eda7a637c99cc7fb566d96e9fa109bf15c478410a3f5eb4d4c4e26cd081f6 ADMIN");
+        assertThatThrownBy(() -> grants.introspect("A".repeat(64)))
+                .isInstanceOf(BadOpaqueTokenException.class);
+    }
+
+    @Test
     void malformedUtf8CannotSilentlyChangeTheTenant() throws IOException {
         Path file = Files.writeString(directory.resolve("bad"), OLD_DIGEST + " TENANT shop");
         Files.write(file, new byte[] {(byte) 0xc3}, APPEND);
