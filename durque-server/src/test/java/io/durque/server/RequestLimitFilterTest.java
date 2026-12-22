@@ -39,6 +39,23 @@ class RequestLimitFilterTest {
     }
 
     @Test
+    void declaredOversizeIsRejectedWithoutOpeningTheBodyOrNarrowingItsLength() throws Exception {
+        var request =
+                new MockHttpServletRequest("PUT", "/api/v1/buckets/ship") {
+                    @Override
+                    public long getContentLengthLong() {
+                        return 1L << 32;
+                    }
+
+                    @Override
+                    public ServletInputStream getInputStream() {
+                        throw new AssertionError("The length already exceeds the limit");
+                    }
+                };
+        assertProblem(request, 413);
+    }
+
+    @Test
     void chunkedPolicyEndingExactlyAtTheLimitReachesTheReaderIntact() throws Exception {
         byte[] policy = "{\"weight\":4,\"maxInFlight\":7}".getBytes(StandardCharsets.UTF_8);
         byte[] body = new byte[ONE_MIB];
