@@ -140,6 +140,32 @@ class ServerSecurityTest {
         }
     }
 
+    @Test
+    void acceptsOnlyOneAuthorizationHeaderAndNoAmbientCredentials() throws Exception {
+        String bearer = "Bearer " + TOKEN;
+        for (String bad :
+                List.of(
+                        "Basic " + TOKEN,
+                        "Bearer",
+                        bearer + "0",
+                        bearer + ", " + bearer,
+                        "Bearer " + "f".repeat(64),
+                        "Bearer  " + TOKEN,
+                        "Bearer abc?")) {
+            denied(http.perform(get(RUN).header(AUTHORIZATION, bad)).andReturn(), 401);
+        }
+        denied(http.perform(get(RUN).header(AUTHORIZATION, bearer, bearer)).andReturn(), 401);
+        denied(http.perform(get(RUN).queryParam("access_token", TOKEN)).andReturn(), 401);
+        denied(http.perform(get(RUN).cookie(new Cookie("access_token", TOKEN))).andReturn(), 401);
+        denied(
+                http.perform(
+                                post(RUNS)
+                                        .contentType(MediaType.APPLICATION_FORM_URLENCODED)
+                                        .param("access_token", TOKEN))
+                        .andReturn(),
+                401);
+    }
+
     private static void denied(MvcResult result, int status) throws IOException {
         MockHttpServletResponse response = result.getResponse();
         assertThat(result.getRequest().getAttribute(SUBJECT)).isNull();
