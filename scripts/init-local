@@ -90,3 +90,13 @@ def initialize(directory):
           f"DURQUE_GRAFANA_PASSWORD={secrets.token_hex(32)}\n")
 
 
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("path", nargs="?", type=Path, default=DEFAULT)
+    os.umask(0o077)
+    try:
+        directory = enter(parser.parse_args().path)
+        initialize(directory)
+    except OSError as error:
+        sys.exit(f"Cannot initialize local credentials: {error}")
+    print(f"Compose credentials: {directory}/.env")
