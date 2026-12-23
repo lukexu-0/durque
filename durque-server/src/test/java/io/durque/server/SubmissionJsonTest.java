@@ -4,17 +4,22 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import io.durque.Submission;
+import java.nio.charset.StandardCharsets;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import tools.jackson.core.JacksonException;
+import tools.jackson.core.exc.StreamConstraintsException;
+import tools.jackson.core.json.JsonFactory;
 import tools.jackson.databind.json.JsonMapper;
 
 class SubmissionJsonTest {
     private static final JsonMapper MAPPER;
 
     static {
-        var builder = JsonMapper.builder();
+        var factory = JsonFactory.builder();
+        DurqueServer.requestConstraints().customize(factory);
+        var builder = JsonMapper.builder(factory.build());
         DurqueServer.strictRequests().customize(builder);
         MAPPER = builder.build();
     }
@@ -52,5 +57,32 @@ class SubmissionJsonTest {
                         .formatted(key);
         assertThatThrownBy(() -> MAPPER.readValue(body, Submission.class))
                 .isInstanceOf(JacksonException.class);
+    }
+
+    @ParameterizedTest
+    @ValueSource(
+            strings = {",\"unknown\":true}", ",\"input\":\"other\"}", "}{}", "} null", "}garbage"})
+    void theEntireDocumentMustBeOneUnambiguousSubmission(String suffix) {
+        String body =
+                """
+                {"tenant":"shop","workflow":"order","version":1,"key":"42","input":"pickup"%s
+                """
+                        .formatted(suffix);
+        assertThatThrownBy(() -> MAPPER.readValue(body, Submission.class))
+                .isInstanceOf(JacksonException.class);
+    }
+
+    @Test
+    void parserBoundsApplyBeforeBindingValuesToRecords() {
+        exceedsLimit("[".repeat(17) + "]".repeat(17));
+        exceedsLimit("9".repeat(65));
+        exceedsLimit("{\"" + "k".repeat(256) + "\":0}");
+        exceedsLimit("\"" + "x".repeat(300_000) + "\"");
+    }
+
+    private static void exceedsLimit(String document) {
+        byte[] bytes = document.getBytes(StandardCharsets.UTF_8);
+        assertThatThrownBy(() -> MAPPER.readTree(bytes))
+                .isInstanceOf(StreamConstraintsException.class);
     }
 }
