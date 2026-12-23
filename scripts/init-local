@@ -59,3 +59,34 @@ def write(name, data):
         os.fchmod(file.fileno(), mode)
 
 
+def initialize(directory):
+    if os.listdir():
+        # Never replace a key or silently combine new credentials with old ones.
+        for name in [".env", "access", *(f"{role}.token" for role in GRANTS)]:
+            info = os.lstat(name)
+            actual = info.st_uid, stat.S_IMODE(info.st_mode)
+            if (not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or not info.st_size
+                    or actual != permissions(name)):
+                sys.exit(f"Refusing unsafe or incomplete credentials: {name}")
+        binding = f"DURQUE_SECRETS_DIR='{directory}'\nDURQUE_MONITOR_UID={MONITOR_UID}\n"
+        if not Path(".env").read_text(encoding="utf-8").startswith(binding):
+            sys.exit("Stale installation path or monitor UID. Restore the original directory "
+                     "or update the directory and UID in .env before reusing these credentials.")
+        return
+
+    # A custom destination may be inside a checkout and outside its normal ignore rules.
+    write(".gitignore", "*\n")
+    grants = []
+    for name, grant in GRANTS.items():
+        token = secrets.token_hex(32)
+        write(f"{name}.token", token + "\n")
+        digest = hashlib.sha256(token.encode("ascii")).hexdigest()
+        grants.append(f"{digest} {grant}\n")
+    write("access", "".join(grants))
+    write(".env", f"DURQUE_SECRETS_DIR='{directory}'\n"
+          f"DURQUE_MONITOR_UID={MONITOR_UID}\n"
+          f"DURQUE_DB_PASSWORD={secrets.token_hex(32)}\n"
+          f"DURQUE_POSTGRES_PASSWORD={secrets.token_hex(32)}\n"
+          f"DURQUE_GRAFANA_PASSWORD={secrets.token_hex(32)}\n")
+
+
