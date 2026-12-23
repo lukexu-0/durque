@@ -1,9 +1,12 @@
 #!/usr/bin/env python3
 """Exercise the packaged server on loopback against a private PostgreSQL database."""
 
+import gzip
+import hashlib
 import json
 import os
 import re
+import secrets
 import signal
 import subprocess
 import sys
@@ -18,6 +21,8 @@ from urllib.parse import urlsplit
 
 JAR = Path(__file__).resolve().parents[1] / "durque-server/target/durque-server.jar"
 RUNS = "/api/v1/runs"
+METRICS = "/actuator/prometheus"
+E2E, OTHER, ADMIN, MONITOR = (secrets.token_hex(32) for _ in range(4))
 interrupted = None
 
 
@@ -69,29 +74,51 @@ def database():
         sql(f"DROP DATABASE {name} WITH (FORCE)")
 
 
-def exchange(port, path, method="GET", body=None):
+def exchange(port, path, method="GET", body=None, token=None, headers=None):
     check_interrupted()
-    payload = None if body is None else json.dumps(body).encode()
+    payload = json.dumps(body).encode() if isinstance(body, dict) else body
+    fields = {"Content-Type": "application/json", **(headers or {})}
+    if token is not None:
+        fields["Authorization"] = f"Bearer {token}"
     with closing(HTTPConnection("127.0.0.1", port, timeout=5)) as http:
-        http.request(method, path, payload, {"Content-Type": "application/json"})
+        http.request(method, path, payload, fields)
         response = http.getresponse()
-        return response.status, response.read().decode()
+        text = response.read().decode()
+        if token and (token in text or any(token in v for v in response.headers.values())):
+            raise AssertionError(f"{method} {path} reflected a credential")
+        return response.status, text, response.headers
 
 
-def request(port, path, body=None, status=200, method=None):
+def public_fields(item):
+    private = item.keys() & {"worker", "workerId", "checkpoint", "error", "detail"}
+    if private:
+        raise AssertionError(f"Private fields in run response: {sorted(private)}")
+    return item
+
+
+def request(port, path, body=None, status=200, method=None, *, token=E2E, headers=None,
+            with_headers=False):
     method = method or ("GET" if body is None else "POST")
-    actual, text = exchange(port, path, method, body)
-    if actual != status:
-        raise AssertionError(f"{method} {path}: expected {status}, got {actual}: {text}")
-    if status == 204:
+    actual, text, fields = exchange(port, path, method, body, token, headers)
+    expect(actual, status, f"{method} {path}")
+    if status == 401:
+        scheme = fields.get("WWW-Authenticate", "").partition(" ")[0]
+        expect(scheme, "Bearer", f"{path} challenge")
+    if status in (401, 403) and not text:
+        return None
+    if status in (204, 304):
         expect(text, "", f"{path} empty response")
         return None
-    if path == "/actuator/prometheus":
+    if status in (200, 202):
+        expect("no-store" in fields.get("Cache-Control", ""), True, f"{path} cache policy")
+    if path == METRICS and status == 200:
         return text
-    result = json.loads(text)
+    result = json.loads(text, object_hook=public_fields if status == 200 else None)
     if status >= 400:
         expect(result["status"], status, f"{path} problem status")
-    return result
+    elif status == 200 and isinstance(result, dict):
+        expect(fields.get("ETag"), f'"{result["id"]}:{result["revision"]}"', f"{path} ETag")
+    return (result, fields) if with_headers else result
 
 
 def ready(role, process, log):
@@ -109,13 +136,15 @@ def ready(role, process, log):
                     continue
                 port = int(match[1])
             try:
-                status, body = exchange(port, "/actuator/health")
+                status, body, _ = exchange(port, "/actuator/health")
             except (OSError, HTTPException):
                 continue
             if status == 503:
                 continue
             expect(status, 200, f"{role} health endpoint")
-            if json.loads(body)["status"] == "UP":
+            health = json.loads(body)
+            if health["status"] == "UP":
+                expect(health, {"status": "UP"}, f"{role} public health")
                 return port
 
 
@@ -128,6 +157,11 @@ def servers(jdbc, *roles):
     java = Path(os.environ["JAVA_HOME"]) / "bin/java"
     children = {}
     with tempfile.TemporaryDirectory() as directory:
+        with tempfile.NamedTemporaryFile("w", dir=directory, delete=False) as access:
+            for token, grant in ((E2E, "TENANT e2e"), (OTHER, "TENANT other"),
+                                 (ADMIN, "ADMIN"), (MONITOR, "MONITOR")):
+                print(hashlib.sha256(token.encode("ascii")).hexdigest(), grant, file=access)
+            base["DURQUE_ACCESS_FILE"] = access.name
         logs = {role: Path(directory) / role for role in roles}
         try:
             # Launch every JVM before waiting on any one of them: migrations race on cold start.
@@ -146,7 +180,8 @@ def servers(jdbc, *roles):
         except BaseException:
             for role in children:
                 print(f"{role} log:", file=sys.stderr)
-                print(logs[role].read_text(errors="replace")[-8000:], file=sys.stderr)
+                log = logs[role].read_text(errors="replace")
+                print(re.sub(r"[0-9a-f]{64}", "[redacted]", log)[-8000:], file=sys.stderr)
             raise
         finally:
             for child in children.values():
@@ -159,13 +194,13 @@ def servers(jdbc, *roles):
                     child.wait()
 
 
-def submit(port, order, path=RUNS):
-    return str(uuid.UUID(request(port, path, order, 202)["id"]))
+def submit(port, order, path=RUNS, *, token=E2E):
+    return str(uuid.UUID(request(port, path, order, 202, token=token)["id"]))
 
 
-def completed(port, run_id, status):
+def completed(port, run_id, status, *, token=E2E):
     for _ in poll(f"{run_id} to reach {status}"):
-        run = request(port, f"{RUNS}/{run_id}")
+        run = request(port, f"{RUNS}/{run_id}", token=token)
         if run["status"] not in ("RUNNING", "COMPENSATING"):
             expect(run["id"], run_id, "run id")
             expect(run["status"], status, f"run {run_id}")
@@ -186,29 +221,129 @@ def check_metrics(port, step, compensating):
               f'compensation="{str(compensating).lower()}"']
     # The timer is recorded by the worker just after committing the run transition.
     for _ in poll(f"successful {step} timer with {labels}", 10):
-        metrics = request(port, "/actuator/prometheus")
+        metrics = request(port, METRICS, token=MONITOR)
         for line in metrics.splitlines():
             if line.startswith("durque_attempts_seconds_count{") and all(tag in line for tag in labels):
                 if float(line.split("}", 1)[1].split()[0]) > 0:
                     return metrics
 
 
+def check_access(producer, worker, order):
+    for token in (None, secrets.token_hex(32)):
+        request(producer, RUNS, order, 401, token=token)
+    request(producer, RUNS, b"{", 401, token=None)
+    for token in (ADMIN, MONITOR):
+        request(producer, RUNS, order, 403, token=token)
+    for tenant in ("other", "E2E"):
+        request(producer, RUNS, dict(order, tenant=tenant), 403)
+    request(producer, METRICS, status=401, token=None)
+    for token in (E2E, ADMIN):
+        request(producer, METRICS, status=403, token=token)
+
+    for path, policy in (("/api/v1/tenants/e2e", {"weight": 2, "maxInFlight": 3}),
+                         ("/api/v1/buckets/local", {"capacity": 5, "tokensPerSecond": 2})):
+        for token in (E2E, MONITOR):
+            request(producer, path, policy, 403, "PUT", token=token)
+        request(producer, path, policy, 204, "PUT", token=ADMIN)
+        request(worker, path, policy, 404, "PUT", token=ADMIN)
+    request(producer, "/api/v1/tenants/e2e", {"weight": 0, "maxInFlight": 1}, 400, "PUT",
+            token=ADMIN)
+
+
+def check_bodies(port, order):
+    encoded = json.dumps(order).encode()
+    for invalid in (dict(order, key=" "), dict(order, unknown=True), encoded[:-1], encoded + b" {}"):
+        request(port, RUNS, invalid, 400)
+    request(port, RUNS, gzip.compress(encoded), 415, headers={"Content-Encoding": "gzip"})
+    # Otherwise valid JSON, one byte over the limit. http.client sends iterables chunked.
+    oversized = encoded.ljust(1024 * 1024 + 1)
+    request(port, RUNS, oversized, 413)
+    request(port, RUNS, (memoryview(oversized)[:-1], b" "), 413)
+
+
+def check_isolation(port, run):
+    path = f'{RUNS}/{run["id"]}'
+    unknown = f"{RUNS}/{uuid.uuid4()}"
+    for token in (ADMIN, MONITOR):
+        request(port, path, status=403, token=token)
+    for suffix, body in (("", None), ("/revisions/1", None), ("/history", None),
+                         ("/forks", {"revision": 1, "key": "forbidden"})):
+        missing = request(port, unknown + suffix, body, 404, token=OTHER)
+        hidden = request(port, path + suffix, body, 404, token=OTHER)
+        for field in ("type", "title", "detail"):
+            expect(hidden.get(field), missing.get(field), f"{suffix} opaque 404 {field}")
+
+    for suffix, revision in (("", run["revision"]), ("/revisions/1", 1)):
+        match = {"If-None-Match": f'"{run["id"]}:{revision}"'}
+        request(port, path + suffix, status=304, headers=match)
+        request(port, path + suffix, status=401, headers=match, token=None)
+        request(port, path + suffix, status=404, headers=match, token=OTHER)
+    stale = {"If-None-Match": f'"{run["id"]}:1"'}
+    expect(request(port, path, headers=stale), run, "stale validator returns current state")
+
+
+def check_history(port, path, revision):
+    history, fields = request(port, path, with_headers=True)
+    expect(fields.get("Link"), None, "complete history has no continuation")
+    expect([item["revision"] for item in history], list(range(1, revision + 1)), "ordered history")
+    page_path = path + "?limit=2"
+    for offset in range(0, revision, 2):
+        page, fields = request(port, page_path, with_headers=True)
+        expect(page, history[offset:offset + 2], "history page")
+        if offset + 2 < revision:
+            page_path = f"{path}?after={offset + 2}&limit=2"
+            expect(fields.get("Link", "").replace('"', ""), f"<{page_path}>; rel=next", "next page")
+        else:
+            expect(fields.get("Link"), None, "last history page")
+    for invalid in ("after=-1", "limit=0", "limit=501"):
+        request(port, f"{path}?{invalid}", status=400)
+    return history
+
+
+def check_failure(port, declined):
+    # Inherit the reservation, but not the right to compensate it: approval now ends in FAILED.
+    path = f"{RUNS}/{declined}"
+    approval = next(event["revision"] for event in request(port, path + "/history")
+                    if event.get("step") == "approve")
+    branch = submit(port, dict(key="failed", revision=approval - 1), path + "/forks")
+    failed = completed(port, branch, "FAILED")
+    expect(failed["steps"]["approve"]["status"], "FAILED", "failed fork approval")
+    revision = failed["revision"]
+    expect(request(port, f"{RUNS}/{branch}/revisions/{revision}"), failed, "historical failure")
+    history = request(port, f"{RUNS}/{branch}/history")
+    expect(history[-1]["revision"], revision, "failed history")
+
+
 def exercise(jdbc, query):
     order = dict(tenant="e2e", workflow="order", version=1, key="delivery", input="order-42")
     with servers(jdbc, "producer", "worker") as (producer, worker):
-        request(producer, "/api/v1/tenants/e2e", {"weight": 2, "maxInFlight": 3}, 204, "PUT")
-        request(producer, "/api/v1/buckets/local", {"capacity": 5, "tokensPerSecond": 2}, 204, "PUT")
-        request(producer, "/api/v1/tenants/e2e", {"weight": 0, "maxInFlight": 1}, 400, "PUT")
-        request(producer, RUNS, dict(order, key=" "), 400)
-        request(producer, f"{RUNS}/{uuid.uuid4()}", status=404)
+        check_access(producer, worker, order)
+        check_bodies(producer, order)
+        admission = "/api/v1/tenants/e2e/admission"
+        request(producer, admission, {"paused": True}, 403, "PUT")
+        request(producer, admission, {"paused": True}, 204, "PUT", token=ADMIN)
         original = submit(producer, order)
         path = f"{RUNS}/{original}"
+        pending = request(producer, path)
+        expect(pending["revision"], 1, "paused submission")
+        request(producer, admission, {"paused": False}, 403, "PUT")
+
+        # Prove the worker is dispatching while e2e is paused, without racing a sleep.
+        pickup = submit(producer, dict(order, tenant="other", input="pickup"), token=OTHER)
+        collected = completed(producer, pickup, "SUCCEEDED", token=OTHER)
+        check_delivery(collected, "pickup", "ship", "READY_FOR_PICKUP")
+        request(producer, f"{RUNS}/{pickup}", status=404)
+        worker_metrics = check_metrics(worker, "pickup", False)
+        for metric in ("durque_worker_limit", "durque_queue_due"):
+            expect(metric in worker_metrics, True, f"missing worker metric {metric}")
+        expect(request(producer, path), pending, "paused tenant held at revision 1")
+        request(producer, admission, {"paused": False}, 204, "PUT", token=ADMIN)
         shipped = completed(producer, original, "SUCCEEDED")
         check_delivery(shipped, "ship", "pickup", "SHIPPED")
         check_metrics(worker, "ship", False)
         request(worker, path, status=404)
         request(worker, RUNS, order, 404)
-        request(worker, "/api/v1/tenants/e2e", {"weight": 2, "maxInFlight": 3}, 404, "PUT")
+        check_isolation(producer, shipped)
         expect(submit(producer, order), original, "live replay")
 
         declined = submit(producer, dict(order, key="declined", input="decline"))
@@ -217,19 +352,13 @@ def exercise(jdbc, query):
         expect(steps["approve"]["status"], "FAILED", "declined approval")
         expect(steps["reserve"]["status"], "COMPENSATED", "released reservation")
         check_metrics(worker, "reserve", True)
+        check_failure(producer, declined)
 
-        pickup = submit(producer, dict(order, key="collection", input="pickup"))
-        collected = completed(producer, pickup, "SUCCEEDED")
-        check_delivery(collected, "pickup", "ship", "READY_FOR_PICKUP")
-        worker_metrics = check_metrics(worker, "pickup", False)
-        expect("durque_worker_limit" in worker_metrics, True, "worker concurrency gauge")
-        metrics = request(producer, "/actuator/prometheus")
+        metrics = request(producer, METRICS, token=MONITOR)
         for metric in ("durque_worker_limit", "durque_attempts_seconds_count"):
             expect(metric in metrics, False, f"producer exposed {metric}")
 
-        history = request(producer, path + "/history")
-        expect([item["revision"] for item in history],
-               list(range(1, shipped["revision"] + 1)), "ordered history")
+        history = check_history(producer, path + "/history", shipped["revision"])
         initial = request(producer, path + "/revisions/1")
         expect(initial["revision"], 1, "initial revision")
         expect(initial["status"], "RUNNING", "historical status")
@@ -240,7 +369,7 @@ def exercise(jdbc, query):
     with servers(jdbc, "combined") as (restarted,):
         expect(request(restarted, path), shipped, "persisted shipment")
         expect(request(restarted, f"{RUNS}/{declined}"), compensated, "persisted compensation")
-        expect(request(restarted, f"{RUNS}/{pickup}"), collected, "persisted pickup")
+        expect(request(restarted, f"{RUNS}/{pickup}", token=OTHER), collected, "persisted pickup")
         expect(submit(restarted, order), original, "cross-node replay after restart")
         request(restarted, RUNS, dict(order, input="different"), 409)
         fork = submit(restarted, dict(key="fork", revision=1), path + "/forks")
@@ -266,4 +395,5 @@ if __name__ == "__main__":
     with database() as (jdbc_url, execute):
         exercise(jdbc_url, execute)
     check_interrupted()
-    print("Durque E2E passed: split producer/worker, routing, compensation, history, replay, restart and fork")
+    print("Durque E2E passed: access, isolation, request bounds, split producer/worker, routing, "
+          "compensation, history, replay, restart and fork")
