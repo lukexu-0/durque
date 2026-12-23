@@ -9,4 +9,5 @@
 .DS_Store
 *.log
 .env
+*.token
 .durque/
