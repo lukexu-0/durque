@@ -49,3 +49,13 @@ def permissions(name):
     return owner, 0o444 if name == "access" else 0o600
 
 
+def write(name, data):
+    owner, mode = permissions(name)
+    with open(name, "x", encoding="utf-8") as file:
+        file.write(data)
+        file.flush()
+        if owner != os.geteuid():
+            os.fchown(file.fileno(), owner, -1)
+        os.fchmod(file.fileno(), mode)
+
+
