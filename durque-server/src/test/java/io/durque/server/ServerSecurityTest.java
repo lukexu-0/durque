@@ -166,6 +166,25 @@ class ServerSecurityTest {
                 401);
     }
 
+    @Test
+    void unauthorizedAndForbiddenRequestsNeverReadTheBody() throws Exception {
+        for (String header : List.of("", "Bearer " + ADMIN_KEY)) {
+            var request =
+                    new MockHttpServletRequest("POST", RUNS) {
+                        @Override
+                        public ServletInputStream getInputStream() {
+                            throw new AssertionError("Read before authorization");
+                        }
+                    };
+            request.addHeader(HttpHeaders.TRANSFER_ENCODING, "chunked");
+            if (!header.isEmpty()) {
+                request.addHeader(AUTHORIZATION, header);
+            }
+            var result = http.perform(context -> request).andReturn();
+            denied(result, header.isEmpty() ? 401 : 403);
+        }
+    }
+
     private static void denied(MvcResult result, int status) throws IOException {
         MockHttpServletResponse response = result.getResponse();
         assertThat(result.getRequest().getAttribute(SUBJECT)).isNull();
