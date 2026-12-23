@@ -43,3 +43,9 @@ def enter(directory):
     return directory
 
 
+def permissions(name):
+    # Only the digest list is shared with the application containers' UID.
+    owner = MONITOR_UID if name == "monitor.token" else os.geteuid()
+    return owner, 0o444 if name == "access" else 0o600
+
+
