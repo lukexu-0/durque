@@ -1,0 +1,45 @@
+#!/usr/bin/env python3
+"""Create or reuse a private set of local Compose credentials."""
+
+import argparse
+import hashlib
+import os
+import secrets
+import stat
+import sys
+from pathlib import Path
+
+
+DEFAULT = Path(__file__).resolve().parents[1] / ".durque/local"
+GRANTS = {"store": "TENANT store", "benchmark": "TENANT benchmark",
+          "admin": "ADMIN", "monitor": "MONITOR"}
+MONITOR_UID = os.geteuid() or 65534  # Never run the scraper as root.
+
+
+def enter(directory):
+    # Pin each directory before creating anything below it. Only the OS's
+    # root-owned top-level aliases (e.g. /var on macOS) may be symlinks.
+    path = directory.absolute()
+    os.chdir(path.anchor)
+    for depth, part in enumerate(path.parts[1:]):
+        try:
+            os.mkdir(part, 0o700)
+        except FileExistsError:
+            pass
+        flags = os.O_RDONLY | os.O_DIRECTORY
+        if depth or len(path.parts) == 2 or os.lstat(part).st_uid != 0:
+            flags |= os.O_NOFOLLOW
+        fd = os.open(part, flags)
+        try:
+            os.fchdir(fd)
+        finally:
+            os.close(fd)
+    info = os.stat(".")
+    if info.st_uid != os.geteuid() or info.st_mode & 0o777 != 0o700:
+        sys.exit("Credentials require a directory owned by this user with mode 0700.")
+    directory = os.getcwd()
+    if any(c in directory for c in "'\\\r\n"):
+        sys.exit("Use a credentials path without quotes, backslashes or line breaks.")
+    return directory
+
+
