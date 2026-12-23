@@ -5,5 +5,8 @@ global:
 scrape_configs:
   - job_name: durque
     metrics_path: /actuator/prometheus
+    authorization:
+      type: Bearer
+      credentials_file: /run/secrets/durque-monitor
     static_configs:
       - targets: ["api:8080", "worker:8080"]
