@@ -34,5 +34,11 @@ class WorkerResilienceIT extends PostgresIT {
         ContextGate() {
             super(WorkerResilienceIT.this.dataSource);
         }
+
+        @Override
+        public void starting(
+                String workflow, String step, boolean speculative, boolean compensation) {
+            loading = Thread.currentThread();
+        }
     }
 }
