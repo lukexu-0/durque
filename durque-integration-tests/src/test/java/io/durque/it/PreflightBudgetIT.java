@@ -23,6 +23,11 @@ import org.springframework.jdbc.datasource.DelegatingDataSource;
 
 class PreflightBudgetIT extends PostgresIT {
     private static final String LOCK = "SELECT pg_advisory_xact_lock(83)";
+    private static final String BLOCKED =
+            """
+            SELECT FROM pg_locks WHERE NOT granted
+            AND pg_backend_pid() = ANY (pg_blocking_pids(pid))
+            """;
 
     private final class PreflightPool extends DelegatingDataSource {
         private final CountDownLatch checkoutEntered = new CountDownLatch(1);
