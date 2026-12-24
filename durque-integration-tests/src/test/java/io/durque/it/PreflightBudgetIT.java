@@ -40,5 +40,9 @@ class PreflightBudgetIT extends PostgresIT {
         private final CountDownLatch checkoutInterrupted = new CountDownLatch(1);
         private final CountDownLatch releaseCheckout = new CountDownLatch(1);
         private final AtomicBoolean firstPreflightCheckout = new AtomicBoolean();
+
+        PreflightPool() {
+            super(PreflightBudgetIT.this.dataSource);
+        }
     }
 }
