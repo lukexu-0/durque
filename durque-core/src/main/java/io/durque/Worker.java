@@ -9,6 +9,9 @@ public interface Worker extends AutoCloseable {
     /** Supply a downstream health signal independent of observed action latency. */
     void healthy(boolean healthy);
 
+    /** True only after admission, handlers, renewals and teardown have all ended. */
+    boolean isTerminated();
+
     @Override
     void close();
 }
