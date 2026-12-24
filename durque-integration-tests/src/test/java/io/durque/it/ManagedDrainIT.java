@@ -31,4 +31,18 @@ class ManagedDrainIT extends PostgresIT {
     @Configuration(proxyBeanMethods = false)
     @EnableAutoConfiguration
     static class HostApplication {}
+
+    private ApplicationContextRunner host(String name, Step.Builder step) {
+        return new ApplicationContextRunner()
+                .withUserConfiguration(HostApplication.class)
+                .withPropertyValues(
+                        "spring.datasource.url=" + jdbcUrl,
+                        "spring.datasource.username=" + username,
+                        "spring.datasource.password=" + password,
+                        "spring.datasource.hikari.minimum-idle=1",
+                        "durque.worker.id=managed-drain",
+                        "durque.worker.poll-interval=10ms",
+                        "durque.worker.lease=5s")
+                .withBean(Workflow.class, () -> Workflow.builder(name, 1).step(step).build());
+    }
 }
