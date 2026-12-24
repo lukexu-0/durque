@@ -49,4 +49,7 @@ class ManagedDrainIT extends PostgresIT {
     private static void expect(CountDownLatch latch) throws InterruptedException {
         assertThat(latch.await(TIMEOUT.toSeconds(), SECONDS)).isTrue();
     }
+
+    private record Shutdown(
+            Thread thread, CountDownLatch started, CompletableFuture<Void> completion) {}
 }
