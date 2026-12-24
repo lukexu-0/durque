@@ -26,6 +26,8 @@ final class WorkerPool implements Worker {
     private static final Logger LOG = LoggerFactory.getLogger(WorkerPool.class);
     private static final String SUCCEEDED = "succeeded";
     private static final String LOST = "lost";
+    private static final long INITIAL_YIELD_NANOS = 1_000_000;
+    private static final long MAX_YIELD_NANOS = 50_000_000;
 
     private final Durque engine;
     private final WorkerConfig config;
@@ -74,6 +76,11 @@ final class WorkerPool implements Worker {
     }
 
     @Override
+    public boolean isTerminated() {
+        return drained.isDone();
+    }
+
+    @Override
     public void close() {
         closing = true;
         changed.release();
@@ -90,6 +97,7 @@ final class WorkerPool implements Worker {
                 var actions = Executors.newThreadPerTaskExecutor(factory)) {
             reportConcurrency();
             long retryMillis = 50;
+            long yieldNanos = INITIAL_YIELD_NANOS;
             while (true) {
                 changed.drainPermits();
                 if (closing) {
@@ -102,6 +110,7 @@ final class WorkerPool implements Worker {
                 try {
                     var delivery = engine.delivery(config.id(), config.lease());
                     if (delivery.isPresent()) {
+                        yieldNanos = INITIAL_YIELD_NANOS;
                         active.incrementAndGet();
                         actions.execute(new Attempt(delivery.get()));
                         reportConcurrency();
@@ -109,7 +118,7 @@ final class WorkerPool implements Worker {
                         // Register before probing so a submission racing the empty claim wakes us.
                         engine.idleWorkers.add(changed);
                         try {
-                            idle();
+                            yieldNanos = idle(yieldNanos);
                         } finally {
                             engine.idleWorkers.remove(changed);
                         }
@@ -132,21 +141,25 @@ final class WorkerPool implements Worker {
         }
     }
 
-    private void idle() throws InterruptedException {
+    private long idle(long yieldNanos) throws InterruptedException {
         // A poll timeout needs only one deadline probe. Local completions wake the hot path
         // directly; no connection is held while sleeping or waiting for an earlier deadline.
         long poll = TimeUnit.NANOSECONDS.convert(config.pollInterval());
         while (!closing && !changed.tryAcquire()) {
             Instant requested = WorkerTimers.now();
             var next = engine.nextDelay();
+            if (next.isPresent() && next.get().isZero()) {
+                // Retry a crossed deadline promptly, but back off if the turn stays locked.
+                if (!changed.tryAcquire(Math.min(poll, yieldNanos), TimeUnit.NANOSECONDS)) {
+                    return Math.min(yieldNanos * 2, MAX_YIELD_NANOS);
+                }
+                break;
+            }
+            yieldNanos = INITIAL_YIELD_NANOS;
             if (next.isEmpty() || next.get().compareTo(config.pollInterval()) >= 0) {
                 if (changed.tryAcquire(poll, TimeUnit.NANOSECONDS)) {
-                    return;
+                    break;
                 }
-            } else if (next.get().isZero()) {
-                // Contended scheduler turn or crossed deadline. Yield briefly, then retry.
-                changed.tryAcquire(Math.min(poll, 1_000_000), TimeUnit.NANOSECONDS);
-                return;
             } else {
                 timers.schedule(wakeup, requested.plus(next.get()));
                 try {
@@ -154,9 +167,10 @@ final class WorkerPool implements Worker {
                 } finally {
                     timers.cancel(wakeup);
                 }
-                return;
+                break;
             }
         }
+        return INITIAL_YIELD_NANOS;
     }
 
     private synchronized void reportConcurrency() {
@@ -177,10 +191,11 @@ final class WorkerPool implements Worker {
     private final class Attempt implements Runnable {
         private final Lease lease;
         private final Runnable heartbeat = this::renew;
-        private final Runnable watchdog = this::expire;
+        private final Runnable watchdog = this::expireIfDue;
         private final Dispatch.Delivery delivery;
         private Instant giveUpAt;
         private Thread invoking;
+        private Thread renewing;
         private boolean done;
         private volatile boolean lost;
 
@@ -208,10 +223,15 @@ final class WorkerPool implements Worker {
                 // committed.
                 observe(() -> observer.unavailable(unavailable));
             } finally {
+                Thread pending;
                 synchronized (this) {
                     done = true;
                     timers.cancel(watchdog);
                     timers.cancel(heartbeat);
+                    pending = renewing;
+                }
+                if (pending != null && !lost) {
+                    pending.interrupt();
                 }
                 Duration elapsed = Duration.ofNanos(System.nanoTime() - start);
                 concurrency.record(elapsed, SUCCEEDED.equals(outcome));
@@ -224,6 +244,9 @@ final class WorkerPool implements Worker {
                                 lease.compensating(),
                                 elapsed,
                                 result));
+                // Retain this admission until its last renewal exits. Even a driver that
+                // ignores interruption cannot accumulate work across attempts.
+                WorkerTimers.await(pending);
                 active.decrementAndGet();
                 changed.release();
                 reportConcurrency();
@@ -252,36 +275,53 @@ final class WorkerPool implements Worker {
         }
 
         private StepResult invoke() throws Exception {
-            var requested = delivery.requested();
-            if (!WorkerTimers.now().isBefore(requested.plus(renewalInterval))) {
-                // A delayed response can still contain a valid lease. Ask its authority before
-                // starting work rather than spending an attempt without invoking the handler.
-                requested = WorkerTimers.now();
-                if (!engine.heartbeat(lease, config.lease())) {
-                    throw new LostLeaseException("Lease expired in transit");
-                }
-            }
+            Instant requested = delivery.requested();
+            boolean delayed = !WorkerTimers.now().isBefore(requested.plus(renewalInterval));
             synchronized (this) {
                 invoking = Thread.currentThread();
-                arm(requested);
+                if (delayed) {
+                    // The claim reply was late. Bound the synchronous validation itself, but
+                    // don't start periodic renewals until PostgreSQL has confirmed ownership.
+                    requested = WorkerTimers.now();
+                    giveUpAt = requested.plus(config.lease());
+                    timers.schedule(watchdog, giveUpAt);
+                } else {
+                    arm(requested);
+                }
             }
             try {
+                if (delayed) {
+                    if (!engine.heartbeat(lease, config.lease())) {
+                        throw new LostLeaseException("Lease expired in transit");
+                    }
+                    synchronized (this) {
+                        requireAuthority();
+                        timers.schedule(heartbeat, requested.plus(renewalInterval));
+                    }
+                }
                 observe(() ->
                         observer.starting(
                                 lease.workflow(),
                                 lease.step(),
                                 lease.speculative(),
                                 lease.compensating()));
-                if (lost) {
-                    throw new LostLeaseException("Lease expired before invocation");
-                }
-                return engine.invoke(lease);
+                requireAuthority();
+                var context = engine.context(lease);
+                // A checkout or JDBC read can return normally despite a watchdog interrupt.
+                requireAuthority();
+                return engine.invoke(lease, context);
             } finally {
                 synchronized (this) {
                     // Never interrupt our own completion when a concurrent heartbeat sees it
                     // commit.
                     invoking = null;
                 }
+            }
+        }
+
+        private void requireAuthority() {
+            if (expireIfDue()) {
+                throw new LostLeaseException("Lease expired before invocation");
             }
         }
 
@@ -302,41 +342,48 @@ final class WorkerPool implements Worker {
             timers.schedule(watchdog, giveUpAt);
         }
 
-        private synchronized void expire() {
+        private synchronized boolean expireIfDue() {
             // The clock may already have dequeued an old deadline when a renewal replaces it.
             if (!done && !lost && !WorkerTimers.now().isBefore(giveUpAt)) {
                 fence();
             }
+            return lost;
         }
 
         private void renew() {
             synchronized (this) {
-                if (done || lost) {
+                if (done || expireIfDue()) {
                     return;
                 }
+                renewing = Thread.currentThread();
             }
             Instant requested = WorkerTimers.now();
+            Instant retryAt = null;
+            boolean valid = false;
             try {
-                boolean valid = engine.heartbeat(lease, config.lease());
-                synchronized (this) {
-                    if (done || lost) {
-                        return;
-                    }
-                    if (valid) {
-                        arm(requested);
-                    } else {
-                        fence();
-                    }
-                }
+                valid = engine.heartbeat(lease, config.lease());
             } catch (DurqueException unavailable) {
                 synchronized (this) {
                     if (done || lost) {
                         return;
                     }
-                    timers.schedule(
-                            heartbeat, WorkerTimers.now().plus(renewalInterval.dividedBy(2)));
+                    retryAt = WorkerTimers.now().plus(renewalInterval.dividedBy(2));
                 }
                 observe(() -> observer.unavailable(unavailable));
+            } finally {
+                synchronized (this) {
+                    renewing = null;
+                    // Re-arm only after all callback work (including the observer) has returned.
+                    if (!done && !expireIfDue()) {
+                        if (valid) {
+                            arm(requested);
+                        } else if (retryAt != null) {
+                            timers.schedule(heartbeat, retryAt);
+                        } else {
+                            fence();
+                        }
+                    }
+                }
             }
         }
 
@@ -344,6 +391,9 @@ final class WorkerPool implements Worker {
             lost = true;
             if (invoking != null) {
                 invoking.interrupt();
+            }
+            if (renewing != null) {
+                renewing.interrupt();
             }
         }
     }
