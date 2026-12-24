@@ -13,4 +13,4 @@ for script in scripts/*; do
     esac
 done
 actionlint
-docker compose -f compose.yaml --profile '*' config --quiet
+docker compose -f compose.yaml --profile '*' config --no-interpolate --quiet
