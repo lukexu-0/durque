@@ -63,6 +63,15 @@ class ManagedDrainIT extends PostgresIT {
         return new Shutdown(thread, started, completion);
     }
 
+    private static void awaitDraining(Shutdown shutdown) throws InterruptedException {
+        expect(shutdown.started());
+        await().atMost(TIMEOUT)
+                .until(() ->
+                        shutdown.completion().isDone()
+                                || shutdown.thread().getState() == Thread.State.WAITING);
+        assertThat(shutdown.completion().isDone()).isFalse();
+    }
+
     private static void expect(CountDownLatch latch) throws InterruptedException {
         assertThat(latch.await(TIMEOUT.toSeconds(), SECONDS)).isTrue();
     }
