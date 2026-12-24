@@ -21,21 +21,32 @@ final class ManagedWorker implements Worker, SmartLifecycle {
 
     @Override
     public synchronized void start() {
-        if (running == null) {
+        if (!isRunning()) {
             running = engine.start(config, observer);
         }
     }
 
     @Override
     public boolean isRunning() {
-        return running != null;
+        return !isTerminated();
     }
 
     @Override
-    public synchronized void stop() {
-        if (running != null) {
-            running.close();
-            running = null;
+    public boolean isTerminated() {
+        var current = running;
+        return current == null || current.isTerminated();
+    }
+
+    @Override
+    public void stop() {
+        Worker current;
+        synchronized (this) {
+            current = running;
+        }
+        // A handler can also request shutdown. Never hold the lifecycle monitor while
+        // joining it, and keep the delegate available for an external caller to drain.
+        if (current != null) {
+            current.close();
         }
     }
 
@@ -53,13 +64,13 @@ final class ManagedWorker implements Worker, SmartLifecycle {
     @Override
     public int limit() {
         Worker current = running;
-        return current == null ? 0 : current.limit();
+        return current == null || current.isTerminated() ? 0 : current.limit();
     }
 
     @Override
     public void healthy(boolean healthy) {
         Worker current = running;
-        if (current == null) {
+        if (current == null || current.isTerminated()) {
             throw new IllegalStateException("The Durque worker is not running");
         }
         current.healthy(healthy);
