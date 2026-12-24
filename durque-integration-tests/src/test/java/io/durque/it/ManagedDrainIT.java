@@ -46,6 +46,23 @@ class ManagedDrainIT extends PostgresIT {
                 .withBean(Workflow.class, () -> Workflow.builder(name, 1).step(step).build());
     }
 
+    private static Shutdown stop(AssertableApplicationContext context) {
+        var started = new CountDownLatch(1);
+        var completion = new CompletableFuture<Void>();
+        var thread =
+                Thread.ofVirtual()
+                        .start(() -> {
+                            started.countDown();
+                            try {
+                                context.stop();
+                                completion.complete(null);
+                            } catch (Throwable failure) {
+                                completion.completeExceptionally(failure);
+                            }
+                        });
+        return new Shutdown(thread, started, completion);
+    }
+
     private static void expect(CountDownLatch latch) throws InterruptedException {
         assertThat(latch.await(TIMEOUT.toSeconds(), SECONDS)).isTrue();
     }
