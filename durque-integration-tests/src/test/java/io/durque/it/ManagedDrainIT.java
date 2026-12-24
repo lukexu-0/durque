@@ -27,4 +27,8 @@ import org.springframework.context.annotation.Configuration;
 
 class ManagedDrainIT extends PostgresIT {
     private static final Duration TIMEOUT = Duration.ofSeconds(5);
+
+    @Configuration(proxyBeanMethods = false)
+    @EnableAutoConfiguration
+    static class HostApplication {}
 }
