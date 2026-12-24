@@ -45,4 +45,8 @@ class ManagedDrainIT extends PostgresIT {
                         "durque.worker.lease=5s")
                 .withBean(Workflow.class, () -> Workflow.builder(name, 1).step(step).build());
     }
+
+    private static void expect(CountDownLatch latch) throws InterruptedException {
+        assertThat(latch.await(TIMEOUT.toSeconds(), SECONDS)).isTrue();
+    }
 }
