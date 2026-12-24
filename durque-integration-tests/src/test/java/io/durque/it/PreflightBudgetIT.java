@@ -29,6 +29,72 @@ class PreflightBudgetIT extends PostgresIT {
             AND pg_backend_pid() = ANY (pg_blocking_pids(pid))
             """;
 
+    @Test
+    void watchdogInterruptsPreflightRenewalCheckoutAfterDelayedClaimReply() throws Exception {
+        Durque.migrate(dataSource);
+        jdbc.execute(
+                """
+                CREATE FUNCTION delay_preflight_reply() RETURNS trigger LANGUAGE plpgsql AS $$
+                BEGIN
+                    PERFORM pg_advisory_xact_lock(83);
+                    RETURN NEW;
+                END; $$;
+                CREATE CONSTRAINT TRIGGER delay_preflight_reply AFTER INSERT ON durque.attempts
+                    DEFERRABLE INITIALLY DEFERRED FOR EACH ROW
+                    WHEN (NEW.worker = 'preflight' AND NEW.status = 'ACTIVE')
+                    EXECUTE FUNCTION delay_preflight_reply()
+                """);
+
+        var pool = new PreflightPool();
+        var calls = new AtomicInteger();
+        var invokedAttempt = new AtomicInteger();
+        var send =
+                Step.named(
+                                "send",
+                                context -> {
+                                    calls.incrementAndGet();
+                                    invokedAttempt.set(context.attempt());
+                                    return StepResult.complete("sent");
+                                })
+                        .retry(2, Duration.ZERO);
+        var job = new Job(pool, "preflight", send);
+        var config = single("preflight", 1200, 50);
+
+        try (var blocker = dataSource.getConnection();
+                var statement = blocker.createStatement()) {
+            blocker.setAutoCommit(false);
+            statement.execute(LOCK);
+            Worker worker = job.start(config);
+            try {
+                await().pollInSameThread()
+                        .atMost(5, SECONDS)
+                        .during(config.lease().dividedBy(3).plusMillis(100))
+                        .until(() -> blocked(statement));
+
+                blocker.commit();
+                await().pollInSameThread().atMost(5, SECONDS).until(() -> !blocked(statement));
+                assertThat(pool.checkoutEntered.await(5, SECONDS)).isTrue();
+                assertThat(pool.checkoutInterrupted.await(3, SECONDS)).isTrue();
+
+                var run = job.terminal(10);
+                assertThat(run.status()).isEqualTo(RunStatus.SUCCEEDED);
+                assertThat(run.steps().get("send").attempt()).isEqualTo(2);
+                assertThat(calls).hasValue(1);
+                assertThat(invokedAttempt).hasValue(2);
+            } finally {
+                pool.releaseCheckout.countDown();
+                try {
+                    blocker.rollback();
+                } finally {
+                    CompletableFuture.runAsync(worker::close, Thread::startVirtualThread)
+                            .get(5, SECONDS);
+                }
+            }
+        }
+        assertThat(job.outcomes)
+                .containsExactly("unpaired:preflight.send:lost", "preflight.send:succeeded");
+    }
+
     private static boolean blocked(java.sql.Statement statement) throws SQLException {
         try (var rows = statement.executeQuery(BLOCKED)) {
             return rows.next();
