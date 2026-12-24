@@ -44,5 +44,24 @@ class PreflightBudgetIT extends PostgresIT {
         PreflightPool() {
             super(PreflightBudgetIT.this.dataSource);
         }
+
+        @Override
+        public Connection getConnection() throws SQLException {
+            String thread = Thread.currentThread().getName();
+            if (thread.startsWith("durque-action-preflight-")
+                    && firstPreflightCheckout.compareAndSet(false, true)) {
+                checkoutEntered.countDown();
+                try {
+                    if (!releaseCheckout.await(10, SECONDS)) {
+                        throw new SQLException("preflight checkout gate timed out");
+                    }
+                } catch (InterruptedException interrupted) {
+                    checkoutInterrupted.countDown();
+                    Thread.currentThread().interrupt();
+                    throw new SQLException("preflight checkout interrupted", interrupted);
+                }
+            }
+            return super.getConnection();
+        }
     }
 }
