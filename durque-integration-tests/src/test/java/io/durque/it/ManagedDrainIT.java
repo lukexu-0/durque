@@ -32,6 +32,92 @@ class ManagedDrainIT extends PostgresIT {
     @EnableAutoConfiguration
     static class HostApplication {}
 
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void managedStopDrainsAHandlerAndCanRestart(boolean externalStopFirst) throws Exception {
+        var workflowName = "managed-drain-" + externalStopFirst;
+        var managedWorker = new AtomicReference<Worker>();
+        var calls = new AtomicInteger();
+        var entered = new CountDownLatch(1);
+        var closeFromHandler = new CountDownLatch(1);
+        var handlerCloseReturned = new CountDownLatch(1);
+        var finishHandler = new CountDownLatch(1);
+        Step.Builder step =
+                Step.named(
+                        "drain",
+                        (StepContext ignored) -> {
+                            if (calls.getAndIncrement() == 0) {
+                                entered.countDown();
+                                expect(closeFromHandler);
+                                managedWorker.get().close();
+                                handlerCloseReturned.countDown();
+                                expect(finishHandler);
+                            }
+                            return StepResult.complete("done");
+                        });
+
+        host(workflowName, step)
+                .run(context -> {
+                    var worker = context.getBean(Worker.class);
+                    var lifecycle = (SmartLifecycle) worker;
+                    managedWorker.set(worker);
+                    var engine = context.getBean(Durque.class);
+                    engine.submit(
+                            new Submission(workflowName, workflowName, 1, "first", "payload"));
+                    expect(entered);
+
+                    Shutdown shutdown = null;
+                    try {
+                        if (externalStopFirst) {
+                            shutdown = stop(context);
+                            awaitDraining(shutdown);
+                            closeFromHandler.countDown();
+                        } else {
+                            closeFromHandler.countDown();
+                            expect(handlerCloseReturned);
+                            assertThat(worker.isTerminated()).isFalse();
+                            shutdown = stop(context);
+                            awaitDraining(shutdown);
+                        }
+
+                        expect(handlerCloseReturned);
+                        assertThat(worker.isTerminated()).isFalse();
+                        assertThat(shutdown.completion().isDone()).isFalse();
+                        finishHandler.countDown();
+                        shutdown.completion().get(TIMEOUT.toSeconds(), SECONDS);
+
+                        assertThat(context.isRunning()).isFalse();
+                        assertThat(lifecycle.isRunning()).isFalse();
+                        assertThat(worker.isTerminated()).isTrue();
+
+                        context.start();
+                        assertThat(context.getBean(Worker.class)).isSameAs(worker);
+                        assertThat(lifecycle.isRunning()).isTrue();
+                        assertThat(worker.isTerminated()).isFalse();
+
+                        var restarted =
+                                engine.submit(
+                                        new Submission(
+                                                workflowName,
+                                                workflowName,
+                                                1,
+                                                "after-restart",
+                                                "payload"));
+                        await().atMost(TIMEOUT)
+                                .until(() ->
+                                        engine.find(restarted)
+                                                .map(run -> run.status() == RunStatus.SUCCEEDED)
+                                                .orElse(false));
+                    } finally {
+                        closeFromHandler.countDown();
+                        finishHandler.countDown();
+                        if (shutdown != null) {
+                            shutdown.completion().get(TIMEOUT.toSeconds(), SECONDS);
+                        }
+                    }
+                });
+    }
+
     private ApplicationContextRunner host(String name, Step.Builder step) {
         return new ApplicationContextRunner()
                 .withUserConfiguration(HostApplication.class)
