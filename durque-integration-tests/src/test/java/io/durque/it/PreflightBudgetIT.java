@@ -29,6 +29,12 @@ class PreflightBudgetIT extends PostgresIT {
             AND pg_backend_pid() = ANY (pg_blocking_pids(pid))
             """;
 
+    private static boolean blocked(java.sql.Statement statement) throws SQLException {
+        try (var rows = statement.executeQuery(BLOCKED)) {
+            return rows.next();
+        }
+    }
+
     private final class PreflightPool extends DelegatingDataSource {
         private final CountDownLatch checkoutEntered = new CountDownLatch(1);
         private final CountDownLatch checkoutInterrupted = new CountDownLatch(1);
