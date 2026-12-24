@@ -46,6 +46,25 @@ final class WorkerTimers implements AutoCloseable {
         wheel.cancel(callback);
     }
 
+    // Each callback has its own virtual thread. Wait outside the attempt lock so its cleanup
+    // can finish; a watchdog may already have interrupted the joining action.
+    static void await(Thread callback) {
+        if (callback == null) {
+            return;
+        }
+        boolean interrupted = false;
+        while (callback.isAlive()) {
+            try {
+                callback.join();
+            } catch (InterruptedException interruptedWhileDraining) {
+                interrupted = true;
+            }
+        }
+        if (interrupted) {
+            Thread.currentThread().interrupt();
+        }
+    }
+
     private void tick() {
         List<Runnable> due;
         synchronized (this) {
