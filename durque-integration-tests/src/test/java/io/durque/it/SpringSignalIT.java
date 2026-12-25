@@ -58,6 +58,12 @@ class SpringSignalIT extends PostgresIT {
         return engine.start(single("mail", 30_000, 120_000), polls);
     }
 
+    private TransactionTemplate propagation(int behavior) {
+        var tx = new TransactionTemplate(host.getTransactionManager());
+        tx.setPropagationBehavior(behavior);
+        return tx;
+    }
+
     // Count only dispatcher's checkouts. A zero active count alone would race the initial claim
     // and deadline probe; wait for the dispatch thread to park on its timed semaphore instead.
     private static final class Polls extends DelegatingDataSource implements WorkerObserver {
