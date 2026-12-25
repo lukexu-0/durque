@@ -116,5 +116,16 @@ class WorkerResilienceIT extends PostgresIT {
         public void unavailable(Throwable unavailable) {
             failure = unavailable;
         }
+
+        @Override
+        public void attempt(
+                String workflow,
+                String step,
+                boolean speculative,
+                boolean compensation,
+                Duration elapsed,
+                String result) {
+            outcome = result;
+        }
     }
 }
