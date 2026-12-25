@@ -30,4 +30,30 @@ class CrossManagerIT extends PostgresIT {
     private DurqueClient clientB;
     private TransactionTemplate transactionsA;
     private TransactionTemplate transactionsB;
+
+    @BeforeAll
+    void createSecondManager() {
+        var config = new HikariConfig();
+        config.setJdbcUrl(jdbcUrl);
+        config.setUsername(username);
+        config.setPassword(password);
+        config.setMaximumPoolSize(4);
+        config.setMinimumIdle(1);
+        config.setConnectionTimeout(5000);
+        poolB = new HikariDataSource(config);
+        jdbcB = new JdbcTemplate(poolB);
+
+        var workflow =
+                Workflow.builder("audit", 1)
+                        .step(Step.named("write", context -> StepResult.complete(context.input())))
+                        .build();
+        var engineA = new Durque(dataSource, List.of(workflow));
+        var engineB = new Durque(poolB, List.of(workflow));
+        clientA = new DurqueClient(engineA, dataSource, ObservationRegistry.NOOP);
+        clientB = new DurqueClient(engineB, poolB, ObservationRegistry.NOOP);
+
+        transactionsA = new TransactionTemplate(new DataSourceTransactionManager(dataSource));
+        transactionsB = new TransactionTemplate(new DataSourceTransactionManager(poolB));
+        transactionsB.setPropagationBehavior(PROPAGATION_REQUIRES_NEW);
+    }
 }
