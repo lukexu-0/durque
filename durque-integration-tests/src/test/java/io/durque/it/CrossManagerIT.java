@@ -56,4 +56,11 @@ class CrossManagerIT extends PostgresIT {
         transactionsB = new TransactionTemplate(new DataSourceTransactionManager(poolB));
         transactionsB.setPropagationBehavior(PROPAGATION_REQUIRES_NEW);
     }
+
+    @AfterAll
+    void closeSecondPool() {
+        if (poolB != null) {
+            poolB.close();
+        }
+    }
 }
