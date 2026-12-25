@@ -40,5 +40,10 @@ class WorkerResilienceIT extends PostgresIT {
                 String workflow, String step, boolean speculative, boolean compensation) {
             loading = Thread.currentThread();
         }
+
+        @Override
+        public void unavailable(Throwable unavailable) {
+            failure = unavailable;
+        }
     }
 }
