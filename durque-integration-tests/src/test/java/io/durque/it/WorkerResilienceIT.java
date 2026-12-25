@@ -25,6 +25,56 @@ import org.springframework.jdbc.datasource.DelegatingDataSource;
 class WorkerResilienceIT extends PostgresIT {
     private static final String LOCK = "SELECT pg_advisory_xact_lock(29)";
 
+    @Test
+    void aContextReturnedAfterTheWatchdogFiresCannotStartTheHandler() throws Exception {
+        var gate = new ContextGate();
+        var calls = new AtomicInteger();
+        var send =
+                Step.named(
+                        "send",
+                        ctx -> {
+                            calls.incrementAndGet();
+                            return StepResult.complete("sent");
+                        });
+        var job = new Job(gate, "delayedContext", send);
+        try (var blocker = dataSource.getConnection();
+                var sql = blocker.createStatement()) {
+            blocker.setAutoCommit(false);
+            sql.execute(LOCK);
+            try (var _ = job.engine.start(single("sender", 1000, 50), gate)) {
+                try {
+                    await().pollInSameThread()
+                            .atMost(5, SECONDS)
+                            .until(() -> {
+                                try (var rows =
+                                        sql.executeQuery(
+                                                """
+                                                SELECT FROM pg_locks WHERE NOT granted
+                                                AND pg_backend_pid() = ANY (pg_blocking_pids(pid))
+                                                """)) {
+                                    return rows.next();
+                                }
+                            });
+                    // Hold a renewal open. Once released, the context query will see a live
+                    // lease, but the local watchdog has irrevocably given up on this attempt.
+                    assertThat(
+                                    sql.executeUpdate(
+                                            """
+                                            UPDATE durque.attempts SET expires_at = clock_timestamp() + interval '1 minute'
+                                            WHERE worker = 'sender' AND status = 'ACTIVE'
+                                            """))
+                            .isOne();
+                    expect(gate.fenced);
+                } finally {
+                    blocker.commit();
+                }
+            }
+        }
+        assertThat(gate.failure).isNull();
+        assertThat(gate.outcome).isEqualTo("lost");
+        assertThat(calls).hasValue(0);
+    }
+
     private final class ContextGate extends DelegatingDataSource implements WorkerObserver {
         private final CountDownLatch fenced = new CountDownLatch(1);
         private volatile Thread loading;
