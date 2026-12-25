@@ -87,6 +87,23 @@ class CrossManagerIT extends PostgresIT {
         assertCount(accepted, 1);
     }
 
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void cleanupOnlyBindingDoesNotBlockManagerA(boolean commitOuter) {
+        var request = request("cleanup-only-" + commitOuter);
+        var id =
+                transactionsA.execute(outer -> {
+                    jdbcB.execute("select 1");
+                    var submitted = clientA.submit(request);
+                    if (!commitOuter) {
+                        outer.setRollbackOnly();
+                    }
+                    return submitted;
+                });
+        assertThat(id).isNotNull();
+        assertCount(request, commitOuter ? 1 : 0);
+    }
+
     private static Submission request(String key) {
         return new Submission("billing", "audit", 1, key, "data");
     }
