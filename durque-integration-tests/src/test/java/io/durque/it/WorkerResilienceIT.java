@@ -42,6 +42,27 @@ class WorkerResilienceIT extends PostgresIT {
         }
 
         @Override
+        public Connection getConnection() throws SQLException {
+            if (Thread.currentThread() == loading) {
+                loading = null;
+                // Model a pool that finishes checkout despite interruption. Run the gate on a
+                // separate connection so interrupting the action doesn't close the JDBC socket.
+                var checkout =
+                        CompletableFuture.runAsync(
+                                () -> jdbc.execute(LOCK), Thread::startVirtualThread);
+                try {
+                    checkout.get();
+                } catch (InterruptedException lost) {
+                    fenced.countDown();
+                    checkout.join();
+                } catch (ExecutionException unavailable) {
+                    throw new SQLException(unavailable.getCause());
+                }
+            }
+            return super.getConnection();
+        }
+
+        @Override
         public void unavailable(Throwable unavailable) {
             failure = unavailable;
         }
