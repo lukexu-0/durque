@@ -67,4 +67,12 @@ class CrossManagerIT extends PostgresIT {
     private static Submission request(String key) {
         return new Submission("billing", "audit", 1, key, "data");
     }
+
+    private void assertCount(Submission request, int expected) {
+        String query = "SELECT count(*) FROM durque.runs WHERE tenant = ? and request_key = ?";
+        for (var db : List.of(jdbc, jdbcB)) {
+            assertThat(db.queryForObject(query, Integer.class, request.tenant(), request.key()))
+                    .isEqualTo(expected);
+        }
+    }
 }
