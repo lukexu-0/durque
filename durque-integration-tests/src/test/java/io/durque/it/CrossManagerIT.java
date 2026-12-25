@@ -63,4 +63,8 @@ class CrossManagerIT extends PostgresIT {
             poolB.close();
         }
     }
+
+    private static Submission request(String key) {
+        return new Submission("billing", "audit", 1, key, "data");
+    }
 }
