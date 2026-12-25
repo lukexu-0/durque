@@ -64,6 +64,29 @@ class CrossManagerIT extends PostgresIT {
         }
     }
 
+    @ParameterizedTest
+    @CsvSource({"A,false", "A,true", "B,false", "B,true"})
+    void rejectAmbiguousCrossManagerTransactions(String caller, boolean commitInner) {
+        var rejected = request("ambiguous-" + caller + "-" + commitInner);
+        var accepted = request("outer-a-" + caller + "-" + commitInner);
+        var client = caller.equals("A") ? clientA : clientB;
+        var acceptedId =
+                transactionsA.execute(outer -> {
+                    transactionsB.executeWithoutResult(inner -> {
+                        assertThatThrownBy(() -> client.submit(rejected))
+                                .isInstanceOf(IllegalStateException.class);
+                        assertCount(rejected, 0);
+                        if (!commitInner) {
+                            inner.setRollbackOnly();
+                        }
+                    });
+                    return clientA.submit(accepted);
+                });
+        assertThat(acceptedId).isNotNull();
+        assertCount(rejected, 0);
+        assertCount(accepted, 1);
+    }
+
     private static Submission request(String key) {
         return new Submission("billing", "audit", 1, key, "data");
     }
