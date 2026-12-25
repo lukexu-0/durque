@@ -42,6 +42,18 @@ class SpringSignalIT extends PostgresIT {
     private DurqueClient client;
     private TransactionTemplate host;
 
+    @BeforeEach
+    void configure() {
+        polls = new Polls(dataSource);
+        var flow =
+                Workflow.builder("mail", 1)
+                        .step(Step.named("deliver", c -> StepResult.complete(c.input())))
+                        .build();
+        engine = new Durque(polls, List.of(flow));
+        client = new DurqueClient(engine, polls, ObservationRegistry.NOOP);
+        host = new TransactionTemplate(new DataSourceTransactionManager(polls));
+    }
+
     // Count only dispatcher's checkouts. A zero active count alone would race the initial claim
     // and deadline probe; wait for the dispatch thread to park on its timed semaphore instead.
     private static final class Polls extends DelegatingDataSource implements WorkerObserver {
