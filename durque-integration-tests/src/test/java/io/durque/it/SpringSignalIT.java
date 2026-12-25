@@ -1,0 +1,51 @@
+package io.durque.it;
+
+import static io.durque.it.WorkerIT.single;
+import static java.util.concurrent.TimeUnit.SECONDS;
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.awaitility.Awaitility.await;
+import static org.springframework.transaction.TransactionDefinition.PROPAGATION_NESTED;
+import static org.springframework.transaction.TransactionDefinition.PROPAGATION_REQUIRES_NEW;
+import static org.springframework.transaction.support.AbstractPlatformTransactionManager.SYNCHRONIZATION_NEVER;
+
+import io.durque.RunStatus;
+import io.durque.Step;
+import io.durque.StepResult;
+import io.durque.Submission;
+import io.durque.Worker;
+import io.durque.WorkerObserver;
+import io.durque.Workflow;
+import io.durque.postgres.Durque;
+import io.durque.spring.DurqueClient;
+import io.micrometer.observation.ObservationRegistry;
+import java.sql.Connection;
+import java.sql.SQLException;
+import java.time.Duration;
+import java.util.List;
+import java.util.UUID;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.locks.AbstractQueuedSynchronizer;
+import java.util.concurrent.locks.LockSupport;
+import javax.sql.DataSource;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.parallel.Execution;
+import org.junit.jupiter.api.parallel.ExecutionMode;
+import org.springframework.jdbc.datasource.DataSourceTransactionManager;
+import org.springframework.jdbc.datasource.DelegatingDataSource;
+import org.springframework.transaction.support.TransactionTemplate;
+
+@Execution(ExecutionMode.SAME_THREAD)
+class SpringSignalIT extends PostgresIT {
+    private Polls polls;
+    private Durque engine;
+    private DurqueClient client;
+    private TransactionTemplate host;
+
+    // Count only dispatcher's checkouts. A zero active count alone would race the initial claim
+    // and deadline probe; wait for the dispatch thread to park on its timed semaphore instead.
+    private static final class Polls extends DelegatingDataSource implements WorkerObserver {
+        private final AtomicInteger checkouts = new AtomicInteger();
+        private volatile Thread dispatcher;
+    }
+}
