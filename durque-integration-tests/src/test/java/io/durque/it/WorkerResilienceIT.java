@@ -26,6 +26,58 @@ class WorkerResilienceIT extends PostgresIT {
     private static final String LOCK = "SELECT pg_advisory_xact_lock(29)";
 
     @Test
+    void aStuckRenewalObserverCannotMultiplyOrPreventRecovery() throws Exception {
+        var action = new Gate(1);
+        var send =
+                Step.named(
+                                "send",
+                                ctx ->
+                                        ctx.attempt() == 1
+                                                ? action.run(ctx)
+                                                : StepResult.complete("retried"))
+                        .retry(2, Duration.ZERO);
+        var job = new Job(dataSource, "stalled", send);
+        jdbc.execute(
+                """
+                CREATE FUNCTION reject_renewal() RETURNS trigger LANGUAGE plpgsql AS $$
+                BEGIN
+                    RAISE EXCEPTION 'renewal unavailable';
+                END; $$;
+                CREATE TRIGGER reject_renewal BEFORE UPDATE OF expires_at ON durque.attempts
+                    FOR EACH ROW WHEN (NEW.worker = 'stalled' AND NEW.attempt = 1)
+                    EXECUTE FUNCTION reject_renewal()
+                """);
+        var reports = new AtomicInteger();
+        var release = new CountDownLatch(1);
+        var cancelled = new CountDownLatch(1);
+        var observer =
+                new WorkerObserver() {
+                    @Override
+                    public void unavailable(Throwable failure) {
+                        reports.incrementAndGet();
+                        try {
+                            release.await(15, SECONDS);
+                        } catch (InterruptedException stopped) {
+                            cancelled.countDown();
+                            Thread.currentThread().interrupt();
+                        }
+                    }
+                };
+        try (var _ = job.engine.start(single("stalled", 1000, 50), observer)) {
+            try (action) {
+                expect(action.entered);
+                expect(action.interrupted);
+                expect(cancelled);
+            } finally {
+                release.countDown();
+            }
+            assertThat(job.terminal(10).status()).isEqualTo(RunStatus.SUCCEEDED);
+        }
+        assertThat(reports).hasValue(1);
+        assertThat(job.step("send").output()).isEqualTo("retried");
+    }
+
+    @Test
     void aContextReturnedAfterTheWatchdogFiresCannotStartTheHandler() throws Exception {
         var gate = new ContextGate();
         var calls = new AtomicInteger();
