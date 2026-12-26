@@ -90,5 +90,12 @@ class SpringSignalIT extends PostgresIT {
         Polls(DataSource source) {
             super(source);
         }
+
+        @Override
+        public void concurrency(int limit, int active) {
+            if (dispatcher == null) {
+                dispatcher = Thread.currentThread();
+            }
+        }
     }
 }
