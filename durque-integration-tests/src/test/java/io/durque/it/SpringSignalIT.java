@@ -68,6 +68,14 @@ class SpringSignalIT extends PostgresIT {
         return new Submission("orders", "mail", 1, key, key);
     }
 
+    private UUID discard(TransactionTemplate tx, String key) {
+        return tx.execute(status -> {
+            var id = client.submit(request(key));
+            status.setRollbackOnly();
+            return id;
+        });
+    }
+
     // Count only dispatcher's checkouts. A zero active count alone would race the initial claim
     // and deadline probe; wait for the dispatch thread to park on its timed semaphore instead.
     private static final class Polls extends DelegatingDataSource implements WorkerObserver {
