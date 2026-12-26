@@ -86,5 +86,9 @@ class SpringSignalIT extends PostgresIT {
     private static final class Polls extends DelegatingDataSource implements WorkerObserver {
         private final AtomicInteger checkouts = new AtomicInteger();
         private volatile Thread dispatcher;
+
+        Polls(DataSource source) {
+            super(source);
+        }
     }
 }
