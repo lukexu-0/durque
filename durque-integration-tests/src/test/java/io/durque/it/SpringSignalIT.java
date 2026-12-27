@@ -97,5 +97,13 @@ class SpringSignalIT extends PostgresIT {
                 dispatcher = Thread.currentThread();
             }
         }
+
+        @Override
+        public Connection getConnection() throws SQLException {
+            if (Thread.currentThread() == dispatcher) {
+                checkouts.incrementAndGet();
+            }
+            return super.getConnection();
+        }
     }
 }
