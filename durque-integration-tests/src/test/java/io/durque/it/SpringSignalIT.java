@@ -105,5 +105,16 @@ class SpringSignalIT extends PostgresIT {
             }
             return super.getConnection();
         }
+
+        int idle() {
+            await().atMost(5, SECONDS)
+                    .pollInterval(Duration.ofMillis(10))
+                    .until(() ->
+                            dispatcher != null
+                                    && dispatcher.getState() == Thread.State.TIMED_WAITING
+                                    && LockSupport.getBlocker(dispatcher)
+                                            instanceof AbstractQueuedSynchronizer);
+            return checkouts.get();
+        }
     }
 }
