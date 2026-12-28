@@ -6,25 +6,49 @@ Run durable Java workflows on PostgreSQL, inside the same Spring Boot process th
 
 ## Try the order workflow
 
-With Docker Compose v2, `curl` and `jq`:
+With Docker Compose v2, Python 3, `curl` and `jq`:
 
 ```sh
-docker compose up --build --wait
+scripts/init-local
+compose() { docker compose --env-file .durque/local/.env "$@"; }
+compose up --build --wait
+store() {
+  { printf 'Authorization: Bearer '; cat .durque/local/store.token; } |
+    curl -q -fsS --noproxy '*' -H @- "$@"
+}
 base=http://127.0.0.1:8080/api/v1
-id=$(curl -fsS "$base/runs" -H 'Content-Type: application/json' \
-  -d '{"tenant":"store","workflow":"order","version":1,"key":"sale-42","input":"parcel"}' | jq -r .id)
-curl -fsS "$base/runs/$id" | jq
-curl -fsS "$base/runs/$id/history" | jq
+id=$(store "$base/runs" -H 'Content-Type: application/json' \
+  -d '{"tenant":"store","workflow":"order","version":1,"key":"sale-42","input":"parcel"}' | jq -er .id)
+store "$base/runs/$id" | jq
+store "$base/runs/$id/history?limit=20" | jq
 ```
 
 The API and a second worker share one database. `reserve` and `route` can run together. Approval unlocks either `ship` or `pickup`; `confirm` waits for the join and a 150 ms durable delay. Resubmit the same request to get the original ID. Use a **new key** with input `pickup` for collection or `decline` to exercise the release compensation. To inspect the application effect independently:
 
 ```sh
-docker compose exec postgres psql -U postgres -d durque \
-  -c 'SELECT run_id, order_id, state FROM order_demo.reservations'
+compose exec -T postgres sh -c 'PGPASSWORD="$DURQUE_DB_PASSWORD" exec psql -Xw -U durque -d durque' <<'SQL'
+SELECT run_id, order_id, state FROM order_demo.reservations;
+SQL
 ```
 
-`docker compose down` retains the database volume. The demo has no authentication. Its API, administrative operations, stored inputs and history are for trusted callers only. Keep the loopback bindings; use authentication, tenant authorization, transport security and separate secrets before exposing it elsewhere.
+`compose down` retains the database volume. Keep `.durque/local/` private and backed up separately from source control. Rerunning the initializer reuses the same files; it refuses to replace an incomplete set. The initialization SQL runs only on a **new** PostgreSQL volume. When upgrading an existing installation, provision the new grants separately and rotate existing login passwords deliberately rather than pointing new credentials at an old volume.
+
+Keep `deploy/init.sql` readable by the container's PostgreSQL user. If a backup moves to another path, review the absolute `DURQUE_SECRETS_DIR` and `DURQUE_MONITOR_UID` bindings before reuse; initialization rejects stale bindings.
+
+## Standalone access control
+
+The server requires `DURQUE_ACCESS_FILE` at startup. Each line is the lowercase SHA-256 digest of a high-entropy bearer value, one space, then its grant. Generate bearer values with **32 random bytes encoded as 64 lowercase hex characters**. Hash the ASCII hex string without the file's trailing newline. Never use a password as a token. The application containers mount the digest list, not the tenant bearer files.
+
+| Grant | Authorized operations | Local credential |
+| --- | --- | --- |
+| `TENANT store` | Submit, read, inspect history and fork only the exact `store` tenant | `store.token` |
+| `TENANT benchmark` | Same operations on the separate `benchmark` tenant | `benchmark.token` |
+| `ADMIN` | Change scheduling, pause/resume tenants and configure buckets; no run access | `admin.token` |
+| `MONITOR` | Read `/actuator/prometheus` only | `monitor.token` |
+
+Use the `Authorization: Bearer` header only. Grant tenant identifiers are case-sensitive, nonblank and contain no whitespace. For rotation, provision the old and new digests as distinct lines with the same grant. Restart every API and worker JVM with the new file, switch clients, then remove the old digest and restart again. Lost credentials remain valid on replicas that have not reloaded. Only `/actuator/health` is public and reports status without details.
+
+Keep the Compose ports on loopback. For remote applications terminate TLS **before** accepting a token, restrict the management network and enforce rate limits. Do not attach credentials to URLs, logs, workflow payloads or trace attributes. The SDK is a trusted in-process interface, not an authorization boundary.
 
 ## Embed in an application
 
@@ -66,7 +90,7 @@ Workflow dispatch() {
 
 Assuming an application table `orders(id text primary key, method text)`, inject `io.durque.spring.DurqueClient` into a Spring service. Call `client.submit(new Submission("store", "dispatch", 1, orderId, orderId))` in the JDBC `@Transactional` method that writes the order. They commit or roll back together. A connection bound only for cleanup does not count as enlistment. An unrelated JDBC transaction is rejected; without a transaction the client opens one.
 
-Submit **before** commit. Spring's raw `TransactionSynchronization.afterCommit()` can still expose a bound connection with no commit left. Start a fresh transaction for work triggered after commit, or use a transactional outbox.
+Submit **before** commit. With Spring synchronization enabled, local worker wakeups are coalesced per transaction and issued only after commit. Rollbacks and rolled-back savepoints do not publish work. Simultaneous active transactions on multiple JDBC managers are ambiguous and rejected. Spring's raw `TransactionSynchronization.afterCommit()` can still expose a bound connection with no commit left. Start a fresh transaction for work triggered after commit, or use a transactional outbox.
 
 Without Spring, depend on `io.durque:durque-postgres` and supply a connection pool:
 
@@ -81,9 +105,12 @@ try (var worker = engine.start(io.durque.WorkerConfig.defaults("node-a"))) {
 
 Use `engine.submit(connection, request)` to join a caller-managed JDBC transaction with autocommit off. Commit or roll it back yourself. Use PostgreSQL `READ COMMITTED` for fresh conflict lookups. At stricter isolation levels be prepared to retry the entire business transaction on serialization failure. The engine never retries a transaction whose commit outcome is unknown. Close workers before closing the pool. For custom runtimes the low-level API separates `claim`, `heartbeat`, `invoke`, `complete`, `fail` and `reconcile`.
 
+For a caller-managed transaction, call `engine.signal()` **after** a successful commit to wake idle local workers instead of waiting for a poll. A signal is only a hint: PostgreSQL still determines eligibility and ownership.
+
 ## Execution contract
 
 - **Delivery is at least once.** Actions run outside the transaction and can overlap after a partition, lease loss or explicit speculation. Put application SQL in `withEffect`, never in the speculative computation. Durque locks the run, validates the current worker, fence and database deadline, and commits the winning effect, output, successor decisions and history in one transaction. A losing completion returns `false` without calling its effect. Effects must not commit, roll back or close the supplied connection. Keep them short.
+- **Effects are trusted callbacks.** Standard JDBC connection, statement, metadata and result handles are scoped to the callback thread and lifetime. Attempts to close the connection or control its transaction fail the effect even if the callback catches the exception. This guard is not a sandbox: it does not parse SQL or wrap vendor-specific values. Never issue transaction commands as SQL.
 - **External services are not part of PostgreSQL.** Pass `ctx.idempotencyKey()` to an idempotent endpoint or write an outbox entry in the effect. The key is stable across attempts and distinct for compensation. A remote service that ignores the key can see duplicates. A lost database acknowledgement is not proof of rollback.
 - **Submission** is keyed by `(tenant, key)`. Changing the payload, workflow, pinned version or fork origin conflicts. Version `0` resolves to the highest version registered on the submitting JVM on first use only. An existing key keeps its original version.
 - **Recovery** uses heartbeats and database time. Expired attempts are reconciled during claims or explicitly with `reconcile(limit)`. `ctx.save("page-42", write)` atomically commits an intermediate effect and a unique progress token. On retry, read `ctx.checkpoint()` and resume. Repeating an old token neither reapplies its write nor rewinds progress. A distinct token represents new work. Intermediate writes are disallowed for speculative forward steps.
@@ -95,12 +122,16 @@ Use `engine.submit(connection, request)` to join a caller-managed JDBC transacti
 
 The Spring starter starts a worker when a `DataSource` and workflows are present. Set `durque.worker.enabled=false` for a submission-only process. Worker properties under `durque.worker` include `id`, `min-concurrency` (2), `max-concurrency` (32), `lease` (30s), `poll-interval` (200ms) and `target-latency` (500ms). Pool shutdown drains admitted actions; set timeouts on external calls. Allow connection headroom for heartbeats and foreground application work.
 
+`worker.close()` can be requested from an action or observer, but that callback cannot wait for itself. An external closer waits for the handlers and pending renewals to drain. `worker.isTerminated()` distinguishes a completed shutdown from a close request.
+
 ```java
 engine.configureTenant("store", new io.durque.TenantPolicy(3, 12));
 engine.configureBucket("carrier", new io.durque.BucketPolicy(20, 5.0));
 ```
 
 Tenant rows store weighted deficit and rotation position. Each rotation earns the tenant's weight; `.cost(n)` consumes deficit. A contended dispatcher turn is not a free pass for a lower-weight tenant. Busy run rows and renewing tenants can be bypassed. Quotas count live physical attempts across JVMs; reducing a quota does not revoke existing work. `.bucket("carrier")` consumes one global token per attempt, including a hedge. An unconfigured bucket blocks its steps. The example admits a burst of 20, then replenishes five per second.
+
+`engine.pauseTenant("store", true)` durably stops new admissions for an existing tenant, including hedges and compensations. Running attempts may renew, finish and release their slots. Recovery still reaps expired attempts. Use `false` to resume. No other tenant is paused and no credit or tokens are minted. This is a drain control, not cancellation.
 
 Each JVM uses virtual threads, a bounded adaptive limit driven by errors and latency, and `worker.healthy(false)` to constrain new admissions. `.delay(duration)` and retry deadlines persist in PostgreSQL. The local hierarchical timing wheel drives wakeups and renewals. A successful standalone submission or fork signals idle workers on the same engine **after commit**. Polling discovers caller-owned commits and submissions from other JVMs. Database time decides eligibility; lease budgets use whole milliseconds. `.speculateAfter(duration)` allows one redundant attempt per logical round. Only use it for repeatable work.
 
@@ -110,17 +141,22 @@ Each JVM uses virtual threads, a bounded adaptive limit driven by errors and lat
 
 **A fork is not a database restore or a sandbox.** It neither copies nor undoes business rows. Remaining actions run against the configured services with new idempotency keys. Treat history, error messages and checkpoint tokens as sensitive; plan retention and backups for the application and `durque` schemas together.
 
+Prefer `var runs = engine.tenant(authenticatedTenant)` when serving callers. `runs.find(id)`, `runs.at(id, revision)`, `runs.history(id, after, limit)` and `runs.fork(id, revision, newKey)` constrain access in SQL. The history cursor is exclusive: pass `0` initially, then `HistoryPage.nextAfter()` until it is `null`. A later poll can use the last consumed revision to see subsequent commits.
+
 | HTTP endpoint | Contract |
 | --- | --- |
 | `POST /api/v1/runs` | `{tenant, workflow, version, key, input}` → `202 {id}`; `input` is text |
-| `GET /api/v1/runs/{id}` | Current run and steps |
-| `GET /api/v1/runs/{id}/history` | Ordered transition log |
-| `GET /api/v1/runs/{id}/revisions/{revision}` | Historical view |
+| `GET /api/v1/runs/{id}` | Current run and steps, with a revision `ETag` |
+| `GET /api/v1/runs/{id}/history?after=0&limit=100` | Ordered array; follow `Link: <…>; rel="next"` when present, up to 500 entries per page |
+| `GET /api/v1/runs/{id}/revisions/{revision}` | Historical view with a revision `ETag` |
 | `POST /api/v1/runs/{id}/forks` | `{revision, key}` → `202 {id}` |
 | `PUT /api/v1/tenants/{name}` | `{weight, maxInFlight}` → `204` |
+| `PUT /api/v1/tenants/{name}/admission` | `{"paused": true}` or `{"paused": false}` → `204` |
 | `PUT /api/v1/buckets/{name}` | `{capacity, tokensPerSecond}` → `204` |
 
-Invalid JSON or options return `400`, missing runs/definitions/revisions `404`, conflicting keys `409`, and store failures `503`. For an uncertain submission, retry with the same key and payload.
+Cache validators (`If-None-Match`) are checked **after** tenant authorization. Matching validators return `304`; an inaccessible UUID and a missing UUID both return `404`. HTTP responses omit internal errors, checkpoints, worker identifiers and event detail. Inputs and outputs remain visible to the owning tenant.
+
+Missing/invalid credentials return `401`, the wrong role or a mismatched submission tenant `403`, invalid JSON/options `400`, conflicting keys `409` and store failures `503`. Do not send bodies with `GET`. Uncompressed JSON request bodies are limited to 1 MiB, even when chunked (`413`); unsupported content encodings return `415`. Strings are limited to 256 KiB of characters and nesting to 16 levels. For an uncertain submission, retry with the same key and payload.
 
 ## Verification and debugging
 
@@ -135,7 +171,9 @@ scripts/smoke-compose                # verified JAR, Compose ≥2.24.4, curl --j
 scripts/prove                        # Lean 4 + TLA+/TLC, independent of Maven
 ```
 
-`verify` enforces compiler warnings, formatting and Checkstyle. It then starts a producer-only JVM and a worker-only JVM concurrently on an empty database, checks committed business rows, and restarts a combined JVM to replay and fork. `smoke-compose` tests the packaged JAR with restricted database roles in a separate project on a random loopback port. CI retains the JAR and its SHA-256 checksum.
+To verify the packaged library inventory locally, run `./mvnw -B -pl durque-server -am -Prelease -DskipTests clean package` and `scripts/verify-sbom` with the default local Maven repository. The check verifies every nested JAR by digest. Dependency-only Spring Boot starters stay in the SBOM but not in the runtime JAR; the verifier checks their digests, manifest markers and absence of classes.
+
+`verify` enforces compiler warnings, formatting and Checkstyle. It starts a producer-only JVM and a worker-only JVM concurrently on an empty database, checks authorization, admission, pagination, cache validators and business effects, then restarts a combined JVM to replay and fork. `smoke-compose` exercises the packaged JAR with restricted database roles, separate credentials and authenticated Prometheus scrapes on random loopback ports. The `release` Maven profile produces a per-module CycloneDX `target/bom.json`. CI compares the rebuilt JAR with the tested artifact and checks the runtime inventory against the bundled libraries before publishing artifacts on `main`.
 
 `ChaosIT` kills a worker process, terminates database sessions, cuts TCP connections and races duplicate deliveries. `FencingSchedulesIT` explores 72 feasible orderings of two deliveries, expiry, failure, completion and replay on PostgreSQL. Additional generated tests vary fork cuts, conflicts, compensation outcomes, quotas, retry budgets, clock boundaries and Spring enlistment.
 
@@ -156,7 +194,7 @@ Replay requires the same seed, fault configuration and deterministic handlers. U
 
 ### What is proved
 
-`scripts/prove` checks the [Lean theorems and TLA+ models](verification/) on JDK 27. On Linux x86-64 and macOS arm64 it downloads checksum-pinned TLC 1.8.0 and Lean 4.37.1 under `.durque/` (about 690 MB compressed; `curl`, `shasum`, `tar` and `zstd` required). Set `LEAN` to an installed executable to skip the Lean download. TLC also runs five deliberately broken configurations. Each must violate its **specific** invariant; traces are kept in `.durque/counterexamples/`.
+`scripts/prove` checks the [Lean theorems and TLA+ models](verification/) on JDK 27. On Linux x86-64 and macOS arm64 it downloads checksum-pinned TLC 1.8.0 and Lean 4.37.1 under `.durque/` (about 690 MB compressed; `curl`, `shasum`, `tar` and `zstd` required). Set `LEAN` to an installed executable to skip the Lean download. TLC also runs six deliberately broken configurations. Each must violate its **specific** invariant; traces are kept in `.durque/counterexamples/`.
 
 | Invariant | Formal evidence | Executable boundary |
 | --- | --- | --- |
@@ -168,16 +206,20 @@ Replay requires the same seed, fault configuration and deterministic handlers. U
 | A saved revision equals forward replay. Later commits cannot leak into a fork; nested forks inherit only forward receipts through the cut. | `Recovery.lean` over arbitrary sparse histories | `HistoryIT`, `AtomicityIT` |
 | Conflicting latest-version requests pin only the winner; retry after lost acknowledgement returns the same ID. | `Publication.tla` with two catalogs, one key, one rollback and one lost reply per client. Omitting losing-pin cleanup leaves an unused definition. | `AdmissionRaceIT`, `WorkflowIT`, `EnlistmentIT` |
 | The same initial machine and pure callbacks give the same finite event trace, including newly scheduled ties. A partition at a heartbeat tick excludes that renewal. | `Replay.lean` for non-wrapping ticket sequences and positive heartbeat periods | `SimulationTest` |
+| A foreign run behaves like a missing run, even on a matching validator. Revision cursors do not skip or repeat entries. | `Isolation.lean`, `Isolation.tla` over two tenants, two shared keys, three runs and two revisions. Checking the validator first leaks existence. | `TenantRunsIT`, `scripts/e2e` |
 
 Lean proves properties of the stated models, not compiled Java or PostgreSQL. TLC exhausts the configured finite state spaces, not all deployments. The models assume atomic database writes, fresh post-lock snapshots, unique fences, a monotone database clock and consistent definitions. Fair progress assumes continued service, eventual lock release and bounded faults. A partitioned worker may keep running after a watchdog interrupt. A crash after sending a remote request but before committing its result can duplicate that request; only the database effect is fenced. The outbox model assumes the application also keys its outbox by run ID.
 
 ## Observability and measurements
 
 ```sh
-DURQUE_TRACING_ENABLED=true docker compose --profile observability up --build --wait
+scripts/init-local
+DURQUE_TRACING_ENABLED=true docker compose --env-file .durque/local/.env --profile observability up --build --wait
 ```
 
-Inspect the [Grafana dashboard](http://127.0.0.1:3000/d/durque), [Prometheus targets](http://127.0.0.1:9090/targets) and [Jaeger traces](http://127.0.0.1:16686). Jaeger is in-memory. `/actuator/health` and `/actuator/prometheus` are served on the API port. Micrometer measures durations, outcomes, active attempts and adaptive limits. The starter uses the host observation registry. Only a W3C `traceparent` crosses the durable queue, not baggage. Each attempt, including a retry on another JVM, is a child of its submitting span. Stop the optional stack with `docker compose --profile observability down`.
+Inspect [Grafana](http://127.0.0.1:3000/d/durque) as `admin` with `DURQUE_GRAFANA_PASSWORD` from the private `.env`, [Prometheus targets](http://127.0.0.1:9090/targets) and [Jaeger traces](http://127.0.0.1:16686). Jaeger and Prometheus are ephemeral and their loopback UIs are for trusted development hosts. Stop with `docker compose --env-file .durque/local/.env --profile observability down`.
+
+`engine.queueSnapshot()` reports due and delayed ready steps, active and expired physical leases and the oldest due age. These are shared database totals, not per-JVM counters. Paused ready work is excluded; leases remain visible. The runtime samples on demand and reports unavailable gauges as `NaN`. Only a W3C `traceparent` crosses the durable queue, not baggage. Each traced attempt, including a remote retry, inherits the submitting span.
 
 ```sh
 scripts/benchmark engine 500       # two embedded pools, 8 tenants, 16 outstanding
@@ -190,4 +232,4 @@ DURQUE_BENCH_USERS=2 DURQUE_BENCH_RAMP_SECONDS=1 scripts/benchmark gatling
 
 `engine` and `history` each start a disposable native PostgreSQL database. Engine throughput includes submission and drain; run percentiles use database creation and final revision timestamps for successful one-step flows. Idle throughput includes the deliberate gap; latency does not. History seeds consistent checkpoint deltas outside the timed section, warms both readers and validates every result. Its 20-sample p99 is the worst observation.
 
-JMH measures in-memory planning or timer operations, not queue throughput. Gatling submits distinct orders to `DURQUE_BENCH_URL` (default `http://127.0.0.1:8080`) and checks committed outcomes; use an isolated database. Its group time includes polling. Reports go to `durque-benchmarks/target/gatling/`. Short runs are comparisons, not capacity estimates. Hold worker count, data distribution, poll interval, hardware and offered load fixed.
+JMH measures in-memory planning or timer operations, not queue throughput. Gatling submits distinct orders to `DURQUE_BENCH_URL` (default `http://127.0.0.1:8080`) with `.durque/local/benchmark.token`, or an absolute `DURQUE_BENCH_TOKEN_FILE`. Use an isolated HTTPS or loopback HTTP origin. The completion group includes polling; idempotent replays and cursor checks follow it. Reports go to `durque-benchmarks/target/gatling/`. Short runs are comparisons, not capacity estimates. Hold worker count, data distribution, poll interval, hardware and offered load fixed.
