@@ -20,3 +20,21 @@ def digest(stream):
     return value.hexdigest()
 
 
+def dependency_marker(component, checksum):
+    # Spring Boot omits dependency-only starter JARs from BOOT-INF/lib. They remain
+    # useful nodes in the Maven graph. Check both their identity and actual contents.
+    name, version = component["name"], component["version"]
+    if (component["group"] != "org.springframework.boot"
+            or not re.fullmatch(r"spring-boot-starter(?:-[a-z0-9]+)*", name)
+            or not re.fullmatch(r"[0-9][a-zA-Z0-9.-]*", version)):
+        return False
+    path = Path.home() / ".m2/repository/org/springframework/boot" / name / version
+    with (path / f"{name}-{version}.jar").open("rb") as stream:
+        if digest(stream) != checksum:
+            raise SystemExit(f"Starter digest mismatch: {name}")
+        with ZipFile(stream) as marker:
+            manifest = marker.read("META-INF/MANIFEST.MF").splitlines()
+            return (b"Spring-Boot-Jar-Type: dependencies-starter" in manifest
+                    and not any(n.endswith(".class") for n in marker.namelist()))
+
+
