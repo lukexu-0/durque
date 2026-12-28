@@ -54,8 +54,11 @@ jobs:
 
   verify:
     name: Java 27, PostgreSQL 18 and packaged API
+    needs: [lint, formal]
     runs-on: ubuntu-latest
     timeout-minutes: 25
+    env:
+      MAVEN_ARGS: --strict-checksums --no-transfer-progress
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -64,20 +67,42 @@ jobs:
         with:
           distribution: temurin
           java-version: '27'
-          cache: maven
       - name: Install PostgreSQL 18 server and client tools
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends postgresql-18
           echo /usr/lib/postgresql/18/bin >> "$GITHUB_PATH"
       - name: Verify reactor and exercise the packaged server on native PostgreSQL
-        run: scripts/verify
+        run: |
+          scripts/verify
+          cd durque-server/target
+          sha256sum durque-server.jar > "$RUNNER_TEMP/durque-server.jar.sha256"
       - name: Exercise the verified JAR in Compose
         run: scripts/smoke-compose
-      - name: Checksum the verified server
+      - name: Exercise idle delivery and compile the authenticated Gatling simulation
+        run: |
+          scripts/benchmark engine idle 8
+          ./mvnw -B -pl durque-benchmarks -am -Pgatling -DskipTests test-compile
+      - name: Check the release plugin against pinned Maven Central digests before execution
+        run: |
+          ./mvnw -B -pl durque-server -Prelease -DincludeGroupIds=org.cyclonedx \
+            org.apache.maven.plugins:maven-dependency-plugin:3.11.0:resolve-plugins
+          cd "$HOME/.m2/repository/org/cyclonedx/cyclonedx-maven-plugin/2.9.3"
+          sha256sum --strict --check <<'SHA256'
+          c452d5eebe28bc86bef2e7c72d129f04f60877bef843eac8120f01fb655be293  cyclonedx-maven-plugin-2.9.3.jar
+          7c8d3c7c1a2efd58c134f09926f3de47d3de26de36130775ab1c3bfb74b4279c  cyclonedx-maven-plugin-2.9.3.pom
+          SHA256
+      - name: Rebuild the server cleanly with its runtime SBOM
+        run: ./mvnw -B -pl durque-server -am -Prelease -DskipTests clean package
+      - name: Match the tested JAR and verify the SBOM against packaged libraries
         working-directory: durque-server/target
-        run: sha256sum durque-server.jar > durque-server.jar.sha256
+        run: |
+          mv "$RUNNER_TEMP/durque-server.jar.sha256" .
+          sha256sum --strict --check durque-server.jar.sha256
+          python3 -I ../../scripts/verify-sbom
+          sha256sum bom.json > bom.json.sha256
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
         with:
           name: durque-server
           if-no-files-found: error
@@ -85,3 +110,5 @@ jobs:
           path: |
             durque-server/target/durque-server.jar
             durque-server/target/durque-server.jar.sha256
+            durque-server/target/bom.json
+            durque-server/target/bom.json.sha256
