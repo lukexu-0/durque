@@ -64,3 +64,5 @@ def verify(target):
     print(f"Verified {sum(actual.values())} packaged libraries and {markers} dependency-only starters")
 
 
+if __name__ == "__main__":
+    verify(TARGET)
