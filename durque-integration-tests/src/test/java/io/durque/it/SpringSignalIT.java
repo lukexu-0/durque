@@ -81,6 +81,28 @@ class SpringSignalIT extends PostgresIT {
                 .until(() -> engine.find(id).orElseThrow().status() == RunStatus.SUCCEEDED);
     }
 
+    @Test
+    void onlyTheCommittedBatchWakesTheIdleWorker() {
+        var second = new DurqueClient(engine, polls, ObservationRegistry.NOOP);
+        try (var _ = start()) {
+            int idle = polls.idle();
+            var discarded = discard(host, "discard");
+            assertThat(engine.find(discarded)).isEmpty();
+            assertThat(polls.idle()).isEqualTo(idle);
+
+            var batch =
+                    host.execute(status -> {
+                        var first = client.submit(request("one"));
+                        var next = second.submit(request("two"));
+                        assertThat(engine.find(first)).isEmpty();
+                        assertThat(engine.find(next)).isEmpty();
+                        assertThat(polls.idle()).isEqualTo(idle);
+                        return List.of(first, next);
+                    });
+            batch.forEach(this::delivered);
+        }
+    }
+
     // Count only dispatcher's checkouts. A zero active count alone would race the initial claim
     // and deadline probe; wait for the dispatch thread to park on its timed semaphore instead.
     private static final class Polls extends DelegatingDataSource implements WorkerObserver {
