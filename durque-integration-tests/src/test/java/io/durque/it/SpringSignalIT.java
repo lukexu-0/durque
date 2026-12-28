@@ -149,6 +149,22 @@ class SpringSignalIT extends PostgresIT {
         }
     }
 
+    @Test
+    void unsynchronizedTransactionsWaitForPollingOrTheNextStandalonePublication() {
+        var manager = new DataSourceTransactionManager(polls);
+        manager.setTransactionSynchronization(SYNCHRONIZATION_NEVER);
+        var unsynchronized = new TransactionTemplate(manager);
+        try (var _ = start()) {
+            int idle = polls.idle();
+            var pending = unsynchronized.execute(status -> client.submit(request("quiet")));
+            assertThat(engine.find(pending).orElseThrow().status()).isEqualTo(RunStatus.RUNNING);
+            assertThat(polls.idle()).isEqualTo(idle);
+            var standalone = client.submit(request("standalone"));
+            delivered(pending);
+            delivered(standalone);
+        }
+    }
+
     // Count only dispatcher's checkouts. A zero active count alone would race the initial claim
     // and deadline probe; wait for the dispatch thread to park on its timed semaphore instead.
     private static final class Polls extends DelegatingDataSource implements WorkerObserver {
