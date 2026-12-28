@@ -38,3 +38,29 @@ def dependency_marker(component, checksum):
                     and not any(n.endswith(".class") for n in marker.namelist()))
 
 
+def verify(target):
+    bom = json.loads((target / "bom.json").read_bytes())
+    root = bom["metadata"]["component"]
+    if bom["bomFormat"] != "CycloneDX" or (root["group"], root["name"]) != ("io.durque", "durque-server"):
+        raise SystemExit("Expected a CycloneDX inventory for durque-server")
+    expected = Counter()
+    markers = 0
+    for component in bom["components"]:
+        if component["group"].startswith(TEST_GROUPS):
+            raise SystemExit(f"Non-runtime component: {component['purl']}")
+        checksum, = (h["content"].lower() for h in component["hashes"] if h["alg"] == "SHA-256")
+        if dependency_marker(component, checksum):
+            markers += 1
+        else:
+            expected[checksum] += 1
+    actual = Counter()
+    with ZipFile(target / "durque-server.jar") as jar:
+        for entry in jar.infolist():
+            if entry.filename.startswith("BOOT-INF/lib/") and entry.filename.endswith(".jar"):
+                with jar.open(entry) as stream:
+                    actual[digest(stream)] += 1
+    if not actual or actual != expected:
+        raise SystemExit(f"SBOM mismatch: missing={expected - actual}, unexpected={actual - expected}")
+    print(f"Verified {sum(actual.values())} packaged libraries and {markers} dependency-only starters")
+
+
