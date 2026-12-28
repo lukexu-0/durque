@@ -1,19 +1,27 @@
 #!/usr/bin/env bash
+set +x
 set -euo pipefail
+umask 077
 cd "$(dirname "$0")/.."
 
 fail() { echo "$*" >&2; exit 1; }
 [[ -s durque-server/target/durque-server.jar ]] || fail 'Run scripts/verify first.'
-for tool in docker curl jq; do
+for tool in docker python3 curl jq; do
     command -v "$tool" >/dev/null || fail "Missing $tool"
 done
 docker compose version
 
-# Force delivery across JVMs, without touching the demo's project, port or volume.
-project="durque-smoke-$$-$RANDOM"
-unset COMPOSE_PROFILES
+# Shell variables take precedence over --env-file. Never borrow the demo's keys.
+unset DURQUE_SECRETS_DIR DURQUE_MONITOR_UID DURQUE_DB_PASSWORD DURQUE_POSTGRES_PASSWORD
+unset DURQUE_GRAFANA_PASSWORD COMPOSE_PROFILES COMPOSE_ENV_FILES
+export DURQUE_TRACING_ENABLED=false
+work=$(mktemp -d "${TMPDIR:-/tmp}/durque-smoke-XXXXXXXXXXXX")
+project=$(LC_ALL=C tr '[:upper:]' '[:lower:]' <<<"${work##*/}")
+
+# Force delivery across JVMs and let Docker allocate both loopback ports.
 compose() {
-    docker compose --env-file /dev/null -p "$project" -f compose.yaml -f - "$@" <<'YAML'
+    docker compose --env-file "$work/.env" -p "$project" --profile observability \
+        -f compose.yaml -f - "$@" <<'YAML'
 services:
   api:
     build: &jar
@@ -25,34 +33,88 @@ services:
       DURQUE_WORKER_ENABLED: "false"
   worker:
     build: *jar
+  prometheus:
+    ports: !override ["127.0.0.1::9090"]
 YAML
 }
 cleanup() {
-    if (( $1 != 0 )); then compose logs --tail 80 >&2 || true; fi
-    compose down --volumes --rmi local --timeout 10
+    local result=$?
+    trap '' HUP INT TERM
+    if [[ -f "$work/.env" ]]; then
+        if (( result != 0 )); then compose ps --all >&2 || true; fi
+        compose down --volumes --rmi local --timeout 10 || result=1
+    fi
+    rm -rf -- "$work"
+    exit "$result"
 }
-trap 'cleanup "$?"' EXIT
+trap cleanup EXIT
 trap 'exit 1' HUP INT TERM
-compose up --build --wait --wait-timeout 120 api worker
+scripts/init-local "$work"
+compose up --build --wait --wait-timeout 120 api worker prometheus
 
-http() { curl --noproxy '*' -fsS --max-time 5 "$@"; }
 address=$(compose port api 8080)
-runs="http://$address/api/v1/runs"
-id=$(http "$runs" --json '{"tenant":"store","workflow":"order","version":1,"key":"smoke","input":"parcel"}' | jq -er .id)
+scraper=$(compose port prometheus 9090)
+request() {
+    local role=$1 expected=$2 path=$3 actual
+    shift 3
+    # Read headers from stdin, not curl's process arguments or a shared config.
+    actual=$(
+        if [[ $role != anonymous ]]; then
+            printf 'Authorization: Bearer %s\n' "$(<"$work/$role.token")"
+        fi | curl -q --noproxy '*' -sS --max-time 5 --header @- --output "$work/reply" \
+            --write-out '%{http_code}' "http://$address$path" "$@"
+    )
+    [[ $actual == "$expected" ]] || fail "$role $path: expected $expected, got $actual"
+}
+
+request anonymous 200 /actuator/health
+request anonymous 401 /actuator/prometheus
+request store 403 /actuator/prometheus
+request monitor 200 /actuator/prometheus
+policy='{"weight":2,"maxInFlight":3}'
+request store 403 /api/v1/tenants/store -X PUT --json "$policy"
+request admin 204 /api/v1/tenants/store -X PUT --json "$policy"
+
+runs=/api/v1/runs
+order='{"tenant":"store","workflow":"order","version":1,"key":"smoke","input":"parcel"}'
+request anonymous 401 "$runs" --json "$order"
+request benchmark 403 "$runs" --json "$order"
+request store 202 "$runs" --json "$order"
+id=$(jq -er .id "$work/reply")
+request benchmark 404 "$runs/$id"
+request admin 403 "$runs/$id"
 deadline=$((SECONDS + 30))
 while :; do
-    status=$(http "$runs/$id" | jq -er .status)
+    request store 200 "$runs/$id"
+    status=$(jq -er .status "$work/reply")
     [[ $status == SUCCEEDED ]] && break
     [[ $status == RUNNING && $SECONDS -lt $deadline ]] || fail "Order $id: $status"
     sleep 0.2
 done
 
-# Exclude the local health check when counting application clients.
-sql() { compose exec -T postgres psql -XAt -v ON_ERROR_STOP=1 -U durque -d durque -c "$1"; }
-clients=$(sql "SELECT count(DISTINCT client_addr) FROM pg_stat_activity JOIN pg_roles ON oid = usesysid
-    WHERE datname = current_database() AND rolname = current_user AND client_addr <> '127.0.0.1'
-      AND NOT (rolsuper OR rolcreatedb OR rolcreaterole)")
+# The login must work over SCRAM but cannot administer the database. Exclude
+# the local health check when counting application clients.
+sql() {
+    compose exec -T postgres sh -ec \
+        "PGPASSWORD=\$DURQUE_DB_PASSWORD exec psql -XwAt -v ON_ERROR_STOP=1 -U durque -d durque -c \"\$1\"" sh "$1"
+}
+clients=$(sql "SELECT count(DISTINCT a.client_addr) FROM pg_stat_activity a
+    JOIN pg_roles r ON r.oid = a.usesysid JOIN pg_database d ON d.oid = a.datid
+    WHERE d.datname = current_database() AND r.rolname = current_user AND a.client_addr <> '127.0.0.1'
+      AND NOT (r.rolsuper OR r.rolcreatedb OR r.rolcreaterole OR d.datdba = r.oid
+               OR has_database_privilege(d.oid, 'CREATE,TEMPORARY') OR has_schema_privilege('public', 'CREATE'))")
 [[ $clients == 2 ]] || fail "Expected two restricted database clients, found $clients"
-effect=$(sql 'SELECT run_id, order_id, state FROM order_demo.reservations')
-[[ $effect == "$id|parcel|SHIPPED" ]] || fail "Unexpected order effect: $effect"
-echo "Compose delivered $id and committed the shipment."
+configured=$(sql "SELECT weight, max_in_flight FROM durque.tenants WHERE name = 'store'")
+[[ $configured == '2|3' ]] || fail 'Tenant policy was not applied'
+effect=$(sql 'SELECT run_id, tenant, order_id, state FROM order_demo.reservations')
+[[ $effect == "$id|store|parcel|SHIPPED" ]] || fail "Unexpected order effect: $effect"
+
+# Check the real scraper, including its private file mount and the worker-only JVM.
+deadline=$((SECONDS + 30))
+until curl -q --noproxy '*' -fs --max-time 5 "http://$scraper/api/v1/targets?state=active" |
+    jq -e '[.data.activeTargets[] | select(.labels.job == "durque" and .health == "up") |
+            .labels.instance] | sort == ["api:8080", "worker:8080"]' >/dev/null; do
+    (( SECONDS < deadline )) || fail 'Prometheus could not scrape both authenticated targets'
+    sleep 0.5
+done
+echo "Compose delivered $id, committed the shipment and scraped both JVMs."
