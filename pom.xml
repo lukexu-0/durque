@@ -131,4 +131,39 @@
             </plugin>
         </plugins>
     </build>
+
+    <profiles>
+        <profile>
+            <id>release</id>
+            <build>
+                <plugins>
+                    <plugin>
+                        <groupId>org.cyclonedx</groupId>
+                        <artifactId>cyclonedx-maven-plugin</artifactId>
+                        <version>2.9.3</version>
+                        <executions>
+                            <!-- Boot's aggregate would embed unrelated reactor dependencies in the JAR. -->
+                            <execution>
+                                <id>default</id>
+                                <phase>none</phase>
+                            </execution>
+                            <execution>
+                                <id>runtime-inventory</id>
+                                <phase>package</phase>
+                                <goals><goal>makeBom</goal></goals>
+                                <configuration>
+                                    <projectType>application</projectType>
+                                    <outputFormat>json</outputFormat>
+                                    <includeProvidedScope>false</includeProvidedScope>
+                                    <includeSystemScope>false</includeSystemScope>
+                                    <includeTestScope>false</includeTestScope>
+                                    <skipAttach>true</skipAttach>
+                                </configuration>
+                            </execution>
+                        </executions>
+                    </plugin>
+                </plugins>
+            </build>
+        </profile>
+    </profiles>
 </project>
