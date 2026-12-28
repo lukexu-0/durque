@@ -128,6 +128,27 @@ class SpringSignalIT extends PostgresIT {
         }
     }
 
+    @Test
+    void rollingBackASavepointDiscardsOnlyItsOwnNotification() {
+        var nested = propagation(PROPAGATION_NESTED);
+        try (var _ = start()) {
+            int idle = polls.idle();
+            var discarded = host.execute(status -> discard(nested, "nested"));
+            assertThat(engine.find(discarded)).isEmpty();
+            assertThat(polls.idle()).isEqualTo(idle);
+
+            var committed =
+                    host.execute(status -> {
+                        discard(nested, "before");
+                        var pending = client.submit(request("keep"));
+                        discard(nested, "after");
+                        assertThat(polls.idle()).isEqualTo(idle);
+                        return pending;
+                    });
+            delivered(committed);
+        }
+    }
+
     // Count only dispatcher's checkouts. A zero active count alone would race the initial claim
     // and deadline probe; wait for the dispatch thread to park on its timed semaphore instead.
     private static final class Polls extends DelegatingDataSource implements WorkerObserver {
