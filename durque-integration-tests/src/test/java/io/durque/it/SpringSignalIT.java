@@ -103,6 +103,31 @@ class SpringSignalIT extends PostgresIT {
         }
     }
 
+    @Test
+    void requiresNewWakesIndependentlyAndRestoresTheOuterNotification() {
+        var independent = propagation(PROPAGATION_REQUIRES_NEW);
+        // Publish the shared workflow definition before opening overlapping transactions.
+        var seed = client.submit(request("seed"));
+        try (var _ = start()) {
+            delivered(seed);
+            polls.idle();
+            var outer =
+                    host.execute(status -> {
+                        var pending = client.submit(request("outer"));
+                        var inner =
+                                independent.execute(innerStatus ->
+                                        client.submit(
+                                                new Submission(
+                                                        "returns", "mail", 1, "inner", "inner")));
+                        delivered(inner);
+                        polls.idle();
+                        assertThat(engine.find(pending)).isEmpty();
+                        return pending;
+                    });
+            delivered(outer);
+        }
+    }
+
     // Count only dispatcher's checkouts. A zero active count alone would race the initial claim
     // and deadline probe; wait for the dispatch thread to park on its timed semaphore instead.
     private static final class Polls extends DelegatingDataSource implements WorkerObserver {
