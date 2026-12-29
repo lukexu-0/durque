@@ -23,7 +23,7 @@ x-worker: &worker
 
 services:
   postgres:
-    image: postgres:18.7-alpine3.25
+    image: postgres:19.0-alpine3.25
     environment:
       POSTGRES_DB: durque
       POSTGRES_INITDB_ARGS: --auth-local=scram-sha-256 --auth-host=scram-sha-256
