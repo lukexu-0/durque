@@ -151,7 +151,91 @@ final class Attempts {
             )
             """;
 
+    // With only one forward owner there is no sibling to discover in a second
+    // snapshot. Lock run, then attempt, then check the clock after both waits.
+    private static final String EXCLUSIVE =
+            """
+            WITH owned AS MATERIALIZED (
+                SELECT a.fence, r.revision FROM durque.runs r JOIN durque.attempts a ON a.run_id = r.id
+            """
+                    + OWNER
+                    + """
+                        AND current_setting('transaction_isolation') = 'read committed'
+                        FOR NO KEY UPDATE OF r
+                    ), locked AS MATERIALIZED (
+                        SELECT a.fence, a.expires_at, a.run_id, a.step, o.revision
+                        FROM owned o JOIN durque.attempts a USING (fence)
+                        WHERE a.status = 'ACTIVE' FOR UPDATE OF a
+                    )
+                    """;
+
+    // A token receipt, progress and both history rows must either all commit or all
+    // disappear. A duplicate is still a live acknowledgement, not a lost lease.
+    private static final String SAVE =
+            EXCLUSIVE
+                    + """
+                    , live AS MATERIALIZED (
+                        SELECT *, ?::text AS token FROM locked WHERE expires_at > clock_timestamp()
+                    ), receipt AS (
+                        INSERT INTO durque.checkpoints (run_id, step, compensating, token_hash, revision)
+                        SELECT run_id, step, false, sha256(convert_to(token, 'UTF8')), revision + 1
+                        FROM live ON CONFLICT DO NOTHING RETURNING run_id, step
+                    ), delta AS (
+                        UPDATE durque.steps s SET checkpoint = l.token
+                        FROM receipt t JOIN live l USING (run_id, step)
+                        WHERE s.run_id = t.run_id AND s.name = t.step RETURNING s.*
+                    ), bumped AS (
+                        UPDATE durque.runs r SET revision = revision + 1, updated_at = clock_timestamp()
+                        FROM receipt t WHERE r.id = t.run_id
+                        RETURNING r.id, r.revision, r.updated_at, r.status, t.step
+                    ), header AS (
+                        INSERT INTO durque.history (run_id, revision, at, status, event, step)
+                        SELECT id, revision, updated_at, status, 'CHECKPOINT', step FROM bumped
+                        RETURNING run_id, revision
+                    ), saved AS (
+                    """
+                    + Runs.SAVE_DELTA
+                    + """
+                    )
+                    SELECT EXISTS (SELECT FROM live)
+                    """;
+
     static void checkpoint(
+            Connection c,
+            Catalog.Definition definition,
+            Lease lease,
+            String progress,
+            SqlEffect effect)
+            throws SQLException {
+        var workflow = definition.workflow;
+        if (definition.chain != null
+                && !lease.compensating()
+                && effect == SqlEffect.NONE
+                && c.getAutoCommit()) {
+            try (var query = c.prepareStatement(SAVE)) {
+                var owner = identity(lease, workflow);
+                Db.bind(query, owner);
+                query.setString(owner.length + 1, progress);
+                try (var rows = query.executeQuery()) {
+                    rows.next();
+                    if (rows.getBoolean(1)) {
+                        return;
+                    }
+                }
+            }
+            if (c.getTransactionIsolation() == Connection.TRANSACTION_READ_COMMITTED) {
+                throw lost(lease);
+            }
+        }
+        Db.tx(
+                c,
+                tx -> {
+                    checkpointEffect(tx, workflow, lease, progress, effect);
+                    return null;
+                });
+    }
+
+    private static void checkpointEffect(
             Connection c, Workflow workflow, Lease lease, String progress, SqlEffect effect)
             throws SQLException {
         Objects.requireNonNull(progress, "progress");
@@ -224,21 +308,11 @@ final class Attempts {
                     JOIN published p ON p.run_id = s.run_id AND p.name <> s.name
                     """;
 
-    // A chain has one active step and no hedge. Lock the run before the attempt, then
-    // test expiry *after* both waits. No newer sibling can be hidden by this snapshot.
+    // Only unconditional chains can release a successor without consulting the planner.
     private static final String CHAIN =
-            """
-            WITH owned AS MATERIALIZED (
-                SELECT a.fence FROM durque.runs r JOIN durque.attempts a ON a.run_id = r.id
-            """
-                    + OWNER
+            EXCLUSIVE
                     + """
-                        AND current_setting('transaction_isolation') = 'read committed'
-                        FOR NO KEY UPDATE OF r
-                    ), locked AS MATERIALIZED (
-                        SELECT a.fence, a.expires_at FROM owned o JOIN durque.attempts a USING (fence)
-                        WHERE a.status = 'ACTIVE' FOR UPDATE OF a
-                    ), finished AS (
+                    , finished AS (
                         UPDATE durque.attempts a SET finished_at = clock_timestamp(), status = 'SUCCEEDED'
                         FROM locked l WHERE a.fence = l.fence AND l.expires_at > clock_timestamp()
                         RETURNING a.run_id, a.step

@@ -166,17 +166,30 @@ class TenantPauseIT extends PostgresIT {
         var first = submit(worker, "gold", flow, "first");
         submit(worker, "gold", flow, "next");
         var other = submit(worker, "silver", flow, "other");
+        if (!pauseFirst) {
+            // A single-statement claim takes relation locks before selecting any rows.
+            // Gate the actual insert, where the tenant turn is necessarily reserved.
+            jdbc.execute(
+                    """
+                    CREATE FUNCTION hold_grant() RETURNS trigger LANGUAGE plpgsql AS $$
+                    BEGIN
+                        PERFORM pg_advisory_xact_lock(47);
+                        RETURN NEW;
+                    END; $$;
+                    CREATE TRIGGER hold_grant AFTER INSERT ON durque.attempts
+                        FOR EACH ROW WHEN (NEW.worker = 'racing') EXECUTE FUNCTION hold_grant()
+                    """);
+        }
         try (var threads = Executors.newVirtualThreadPerTaskExecutor();
                 var gate = dataSource.getConnection();
                 var sql = gate.createStatement()) {
             gate.setAutoCommit(false);
-            // Hold the overlapping claim before queue selection, or after the admission has
-            // taken the turn lock but before the history record and attempt can commit.
+            // Hold either before queue selection or while committing the reserved turn.
             sql.execute(
                     pauseFirst
                             ? "LOCK TABLE durque.buckets IN ACCESS EXCLUSIVE MODE"
-                            : "LOCK TABLE durque.history IN SHARE MODE");
-            var claim = threads.submit(() -> take(worker));
+                            : "SELECT pg_advisory_xact_lock(47)");
+            var claim = threads.submit(() -> worker.claim("racing", LEASE).orElseThrow());
             Future<?> pause;
             try {
                 int claimant = waitingOn(gate.unwrap(PGConnection.class).getBackendPID());

@@ -10,6 +10,7 @@ import io.durque.WorkerObserver;
 import io.durque.scheduling.AdaptiveConcurrency;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.List;
 import java.util.Objects;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Executors;
@@ -103,16 +104,12 @@ final class WorkerPool implements Worker {
                 if (closing) {
                     return;
                 }
-                // Active can only decrease while this loop isn't admitting. Don't subtract
-                // a post-drain count from a limit sampled before a health downgrade.
-                int running = active();
-                int capacity = limit() - running;
-                if (capacity <= 0) {
+                if (active() >= limit()) {
                     changed.acquire();
                     continue;
                 }
                 try {
-                    var batch = engine.deliveries(config.id(), config.lease(), capacity);
+                    var batch = admit();
                     if (!batch.isEmpty()) {
                         yieldNanos = INITIAL_YIELD_NANOS;
                         active.addAndGet(batch.size());
@@ -147,10 +144,38 @@ final class WorkerPool implements Worker {
         }
     }
 
+    private List<Dispatch.Delivery> admit() throws InterruptedException {
+        // Coalesce competing local scans before checkout. A stalled selector must not
+        // prevent another pool from progressing independently on a healthy connection.
+        boolean selected = engine.selector.tryAcquire(5, TimeUnit.MILLISECONDS);
+        try {
+            // Actions may have drained or health may have dropped during the wait.
+            int running = active();
+            int capacity = limit() - running;
+            if (closing || capacity <= 0) {
+                return List.of();
+            }
+            // A starting observer can block or interact with the engine; recheck inputs
+            // and authority after the callback rather than preloading them.
+            return engine.deliveries(
+                    config.id(), config.lease(), capacity, observer == WorkerObserver.NONE);
+        } finally {
+            if (selected) {
+                engine.selector.release();
+            }
+        }
+    }
+
     private long idle(long yieldNanos) throws InterruptedException {
         // A poll timeout needs only one deadline probe. Local completions wake the hot path
         // directly; no connection is held while sleeping or waiting for an earlier deadline.
         long poll = TimeUnit.NANOSECONDS.convert(config.pollInterval());
+        if (poll <= INITIAL_YIELD_NANOS) {
+            // The polling interval is already as short as a contested-turn retry.
+            // A deadline probe followed by another wait can only delay that retry.
+            changed.tryAcquire(poll, TimeUnit.NANOSECONDS);
+            return INITIAL_YIELD_NANOS;
+        }
         while (!closing && !changed.tryAcquire()) {
             Instant requested = WorkerTimers.now();
             var next = engine.nextDelay();
@@ -312,7 +337,10 @@ final class WorkerPool implements Worker {
                                 lease.speculative(),
                                 lease.compensating()));
                 requireAuthority();
-                var context = engine.context(lease);
+                var context =
+                        delayed || delivery.inputs() == null
+                                ? engine.context(lease)
+                                : delivery.inputs();
                 // A checkout or JDBC read can return normally despite a watchdog interrupt.
                 requireAuthority();
                 return engine.invoke(lease, context);

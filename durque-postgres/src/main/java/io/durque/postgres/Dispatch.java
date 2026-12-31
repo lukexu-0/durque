@@ -1,13 +1,17 @@
 package io.durque.postgres;
 
 import io.durque.BucketPolicy;
+import io.durque.StepContext;
 import io.durque.TenantPolicy;
 import java.math.BigDecimal;
 import java.sql.Connection;
+import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.NoSuchElementException;
 import java.util.UUID;
 
@@ -57,7 +61,7 @@ final class Dispatch {
                 policy.capacity());
     }
 
-    record Delivery(Lease lease, Instant requested, String traceParent) {}
+    record Delivery(Lease lease, Instant requested, String traceParent, StepContext inputs) {}
 
     private static boolean reserve(Connection c, String name) throws SQLException {
         // Lock before measuring elapsed time. The earlier queue predicate is only a hint:
@@ -165,57 +169,200 @@ final class Dispatch {
         }
     }
 
-    // Allocate turns in the order selected by the scheduler, not in UPDATE plan order.
-    // Recheck quotas under the turn locks in this fresh snapshot. Publish each claim
-    // and its audit revision together, using RETURNING rather than stale sibling reads.
+    // Both admission paths have already reserved the tenant, run and step rows.
+    // Persist the lease and its audit revision in the same statement.
+    private static final String ISSUE =
+            """
+            , delta AS (
+                UPDATE durque.steps s SET
+                    status = CASE WHEN s.status = 'COMPENSATION_READY' THEN 'COMPENSATING' ELSE 'RUNNING' END,
+                    attempt = s.attempt + CASE WHEN s.status = 'RUNNING' THEN 0 ELSE 1 END,
+                    due_at = NULL,
+                    hedge_at = CASE WHEN s.status = 'READY'
+                                    THEN m.tick + s.speculate_ms * interval '1 millisecond' END
+                FROM entitled j CROSS JOIN moment m
+                WHERE s.run_id = j.run_id AND s.name = j.name
+                  AND m.tick < coalesce(?::timestamptz, 'infinity'::timestamptz)
+                -- Use the locked version, not a fresh join against the statement's old
+                -- snapshot: a primary can move from RUNNING to READY before we lock it.
+                RETURNING s.*, OLD.status AS prior, j.tenant, j.pos, m.tick
+            ), started AS (
+                INSERT INTO durque.attempts
+                    (run_id, step, attempt, worker, speculative, compensating, status, started_at, expires_at, tenant)
+                SELECT run_id, name, attempt, ?, prior = 'RUNNING', prior = 'COMPENSATION_READY',
+                       'ACTIVE', tick, tick + ? * interval '1 millisecond', tenant
+                FROM delta ORDER BY pos RETURNING *
+            ), bumped AS (
+                UPDATE durque.runs r SET revision = revision + 1, updated_at = clock_timestamp()
+                FROM started a WHERE r.id = a.run_id
+                RETURNING r.id, r.revision, r.updated_at, r.status, r.input, r.fingerprint,
+                          a.speculative, a.step, a.worker
+            ), header AS (
+                INSERT INTO durque.history (run_id, revision, at, status, event, step, detail)
+                SELECT id, revision, updated_at, status,
+                       CASE WHEN speculative THEN 'SPECULATED' ELSE 'CLAIMED' END, step, worker
+                FROM bumped RETURNING run_id, revision
+            ), saved AS (
+            """
+                    + Runs.SAVE_DELTA
+                    + """
+                    )
+                    """;
+
+    // Every admission writes its tenant. Matching xmin after locking excludes an admission
+    // or policy change invisible to this snapshot. No expired slot at the snapshot boundary
+    // means a concurrent renewal can only extend a slot we already counted. Otherwise we
+    // must reconcile and recheck capacity in a new snapshot under the tenant lock.
+    private static final String WINDOW =
+            """
+            WITH choices AS MATERIALIZED (
+            """
+                    + DispatchQueue.WINDOW
+                    + """
+                    ), permitted AS MATERIALIZED (
+                        SELECT current_setting('transaction_isolation') = 'read committed'
+                           AND NOT EXISTS (SELECT FROM durque.attempts
+                                           WHERE status = 'ACTIVE' AND expires_at <= statement_timestamp())
+                           AND NOT EXISTS (SELECT FROM choices WHERE unchanged IS NOT TRUE OR bypass
+                                           OR credit <> cost OR bucket IS NOT NULL OR hedge) AS ok
+                    ), jobs AS MATERIALIZED (
+                        SELECT tenant, id AS run_id, name, workflow, version, traceparent, turn AS pos,
+                               nextval('durque.turns') AS next_turn
+                        FROM choices WHERE (SELECT ok FROM permitted)
+                        ORDER BY turn
+                    ), moment AS MATERIALIZED (SELECT clock_timestamp() AS tick),
+                    entitled AS (
+                        UPDATE durque.tenants t SET deficit = 0, turn = j.next_turn
+                        FROM jobs j WHERE t.name = j.tenant RETURNING j.*
+                    )
+                    """
+                    + ISSUE
+                    + """
+                    SELECT p.ok, j.run_id, j.workflow, j.version, j.name, j.traceparent,
+                           a.attempt, a.fence, a.speculative, a.compensating, a.expires_at,
+                           j.tenant, b.input, h.event, h.step AS parent, s.output
+                    FROM permitted p LEFT JOIN jobs j ON true LEFT JOIN started a USING (run_id)
+                    LEFT JOIN bumped b ON b.id = j.run_id AND b.fingerprint = ANY(?::text[])
+                    LEFT JOIN LATERAL (
+                        SELECT event, step FROM durque.history
+                        WHERE run_id = b.id AND revision = b.revision - 1 LIMIT 1
+                    ) h ON true
+                    LEFT JOIN LATERAL (
+                        SELECT output FROM durque.steps
+                        WHERE run_id = b.id AND name = h.step AND h.event = 'SUCCEEDED' LIMIT 1
+                    ) s ON true
+                    ORDER BY j.pos
+                    """;
+
+    // null means there were no writes and the general scheduler must arbitrate.
+    static List<Delivery> window(
+            Connection c,
+            Catalog catalog,
+            String worker,
+            Duration lease,
+            int capacity,
+            Durque preload)
+            throws SQLException {
+        var requested = WorkerTimers.now();
+        return Db.query(
+                c,
+                WINDOW,
+                rows -> {
+                    rows.next();
+                    if (!rows.getBoolean("ok")) {
+                        return null;
+                    }
+                    if (rows.getString("name") == null) {
+                        return List.of();
+                    }
+                    var deliveries = new ArrayList<Delivery>(Math.min(capacity, 8));
+                    do {
+                        var granted =
+                                grant(
+                                        rows,
+                                        rows.getObject("run_id", UUID.class),
+                                        rows.getString("workflow"),
+                                        rows.getInt("version"),
+                                        rows.getString("name"),
+                                        worker);
+                        var inputs = preload == null ? null : inputs(rows, granted, preload);
+                        deliveries.add(
+                                new Delivery(
+                                        granted, requested, rows.getString("traceparent"), inputs));
+                    } while (rows.next());
+                    return deliveries;
+                },
+                catalog.fingerprints(),
+                DispatchQueue.EMPTY,
+                DispatchQueue.EMPTY,
+                0L,
+                capacity,
+                null,
+                worker,
+                lease.toMillis(),
+                preload == null ? DispatchQueue.EMPTY : catalog.chains());
+    }
+
+    // A freshly submitted chain has no checkpoint, and the only step that can release
+    // a successor is its sole parent. Forks, retries and compensation reload from storage.
+    private static StepContext inputs(ResultSet rows, Lease lease, Durque engine)
+            throws SQLException {
+        if (lease.compensating() || lease.attempt() != 1) {
+            return null;
+        }
+        Map<String, String> outputs =
+                switch (rows.getString("event")) {
+                    case "SUBMITTED" -> Map.of();
+                    case "SUCCEEDED" -> Map.of(rows.getString("parent"), rows.getString("output"));
+                    case null, default -> null;
+                };
+        if (outputs == null) {
+            return null;
+        }
+        return new StepContext(
+                lease.runId(),
+                rows.getString("tenant"),
+                rows.getString("input"),
+                lease.step(),
+                lease.attempt(),
+                lease.fence(),
+                false,
+                outputs,
+                null,
+                (progress, effect) -> engine.checkpoint(lease, progress, effect));
+    }
+
+    private static Lease grant(
+            ResultSet rs, UUID id, String workflow, int version, String name, String worker)
+            throws SQLException {
+        return new Lease(
+                id,
+                workflow,
+                version,
+                name,
+                rs.getInt("attempt"),
+                rs.getLong("fence"),
+                worker,
+                rs.getBoolean("speculative"),
+                rs.getBoolean("compensating"),
+                Db.instant(rs, "expires_at"));
+    }
+
     private static final String START =
             """
             WITH moment AS MATERIALIZED (SELECT clock_timestamp() AS tick),
             jobs AS MATERIALIZED (
                 SELECT j.*, CASE WHEN ? THEN nextval('durque.turns') END AS next_turn
                 FROM unnest(?::text[], ?::uuid[], ?::text[]) WITH ORDINALITY j(tenant, run_id, name, pos)
-                -- Bound the generic plan as well as the input. Without a bound PostgreSQL
-                -- can replan this entire write for every small, differently sized array.
                 ORDER BY pos LIMIT ?
             ), entitled AS (
                 UPDATE durque.tenants t SET deficit = ?, turn = coalesce(j.next_turn, t.turn)
                 FROM jobs j WHERE t.name = j.tenant
             """
                     + DispatchQueue.CAPACITY
+                    + " RETURNING j.*)"
+                    + ISSUE
                     + """
-                        RETURNING j.*
-                    ), started AS (
-                        INSERT INTO durque.attempts
-                            (run_id, step, attempt, worker, speculative, compensating, status, started_at, expires_at, tenant)
-                        SELECT s.run_id, s.name, s.attempt + CASE WHEN s.status = 'RUNNING' THEN 0 ELSE 1 END,
-                               ?, s.status = 'RUNNING', s.status = 'COMPENSATION_READY', 'ACTIVE', m.tick,
-                               m.tick + ? * interval '1 millisecond', j.tenant
-                        FROM entitled j JOIN durque.steps s ON s.run_id = j.run_id AND s.name = j.name
-                        CROSS JOIN moment m WHERE s.status <> 'RUNNING' OR m.tick < ?::timestamptz
-                        ORDER BY j.pos
-                        RETURNING *
-                    ), delta AS (
-                        UPDATE durque.steps s SET
-                            status = CASE WHEN a.compensating THEN 'COMPENSATING' ELSE 'RUNNING' END,
-                            attempt = a.attempt, due_at = NULL,
-                            hedge_at = CASE WHEN NOT a.speculative AND NOT a.compensating
-                                            THEN a.started_at + s.speculate_ms * interval '1 millisecond' END
-                        FROM started a WHERE s.run_id = a.run_id AND s.name = a.step
-                        RETURNING s.*
-                    ), bumped AS (
-                        UPDATE durque.runs r SET revision = revision + 1, updated_at = clock_timestamp()
-                        FROM started a WHERE r.id = a.run_id
-                        RETURNING r.id, r.revision, r.updated_at, r.status, a.speculative, a.step, a.worker
-                    ), header AS (
-                        INSERT INTO durque.history (run_id, revision, at, status, event, step, detail)
-                        SELECT id, revision, updated_at, status,
-                               CASE WHEN speculative THEN 'SPECULATED' ELSE 'CLAIMED' END, step, worker
-                        FROM bumped RETURNING run_id, revision
-                    ), saved AS (
-                    """
-                    + Runs.SAVE_DELTA
-                    + """
-                    )
                     SELECT j.pos, a.attempt, a.fence, a.speculative, a.compensating, a.expires_at
                     FROM started a JOIN jobs j USING (run_id) ORDER BY j.pos
                     """;
@@ -245,18 +392,14 @@ final class Dispatch {
                 rs -> {
                     var job = jobs.get(rs.getInt("pos") - 1);
                     var granted =
-                            new Lease(
+                            grant(
+                                    rs,
                                     job.runId(),
                                     job.workflow(),
                                     job.version(),
                                     job.name(),
-                                    rs.getInt("attempt"),
-                                    rs.getLong("fence"),
-                                    worker,
-                                    rs.getBoolean("speculative"),
-                                    rs.getBoolean("compensating"),
-                                    Db.instant(rs, "expires_at"));
-                    return new Delivery(granted, requested, job.traceParent());
+                                    worker);
+                    return new Delivery(granted, requested, job.traceParent(), null);
                 },
                 balance == 0,
                 tenants,
@@ -264,8 +407,8 @@ final class Dispatch {
                 names,
                 jobs.size(),
                 balance,
+                primaryExpiry,
                 worker,
-                lease.toMillis(),
-                primaryExpiry);
+                lease.toMillis());
     }
 }

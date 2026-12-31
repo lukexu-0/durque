@@ -28,7 +28,7 @@ final class DispatchQueue {
     // schedule into 1:1 when two dispatchers repeatedly compete for the same two queues.
     private static final String HEADS =
             """
-            WITH moment AS MATERIALIZED (SELECT clock_timestamp() AS tick),
+            WITH moment AS MATERIALIZED (SELECT statement_timestamp() AS tick),
             -- Bound the rotation without scanning every tenant on an empty or sparse queue.
             -- With two or more due entries this is inconclusive: retain the entire rotation.
             due AS MATERIALIZED (
@@ -77,12 +77,13 @@ final class DispatchQueue {
                         SELECT * FROM candidates ORDER BY turn LIMIT ?
                     )
                     SELECT h.*, locked.weight, coalesce(nullif(locked.deficit, 0), locked.weight) AS credit,
+                           locked.xmin = h.stamp AS unchanged,
                            CASE WHEN locked.weight IS NULL THEN EXISTS (
                                SELECT FROM durque.tenants t WHERE t.name = h.tenant AND t.xmin = h.stamp
                                FOR SHARE SKIP LOCKED
                            ) ELSE locked.paused END AS bypass
                     FROM heads h LEFT JOIN LATERAL (
-                        SELECT weight, deficit, paused FROM durque.tenants WHERE name = h.tenant AND turn = h.turn
+                        SELECT weight, deficit, paused, xmin FROM durque.tenants WHERE name = h.tenant AND turn = h.turn
                         FOR NO KEY UPDATE SKIP LOCKED
                     ) locked ON true ORDER BY h.turn
                     """;
@@ -91,7 +92,7 @@ final class DispatchQueue {
     // The outer limit caps turn locks at the worker's current number of free slots.
     private static final int PAGE_SIZE = 32;
     private static final String FIRST = HEADS.formatted(1);
-    private static final String WINDOW = HEADS.formatted(8);
+    static final String WINDOW = HEADS.formatted(8);
     private static final String MORE = HEADS.formatted(PAGE_SIZE);
 
     record Job(
@@ -122,7 +123,7 @@ final class DispatchQueue {
         }
     }
 
-    private static final String[] EMPTY = {};
+    static final String[] EMPTY = {};
     private String[] blockedBuckets = EMPTY;
     private String[] blockedHedges = EMPTY;
     private final List<Job> visited = new ArrayList<>(1);

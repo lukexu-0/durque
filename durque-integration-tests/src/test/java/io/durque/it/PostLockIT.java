@@ -29,6 +29,7 @@ class PostLockIT extends PostgresIT {
         COMPLETE,
         COMPLETE_WITHOUT_EFFECT,
         CHECKPOINT,
+        CHECKPOINT_WITHOUT_EFFECT,
         FAIL,
         HEARTBEAT
     }
@@ -84,6 +85,9 @@ class PostLockIT extends PostgresIT {
                     assertThat(engine.complete(lease, StepResult.complete("stale"))).isFalse();
             case CHECKPOINT ->
                     assertThatThrownBy(() -> engine.checkpoint(lease, "stale", effect))
+                            .isInstanceOf(LostLeaseException.class);
+            case CHECKPOINT_WITHOUT_EFFECT ->
+                    assertThatThrownBy(() -> engine.checkpoint(lease, "stale", SqlEffect.NONE))
                             .isInstanceOf(LostLeaseException.class);
             case FAIL ->
                     assertThat(engine.fail(lease, new IllegalStateException("late"))).isFalse();

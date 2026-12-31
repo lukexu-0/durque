@@ -71,6 +71,7 @@ final class Catalog {
     private final Map<Key, Definition> versions;
     private final Map<String, Definition> latest;
     private final String[] fingerprints;
+    private final String[] chains;
 
     Catalog(Collection<Workflow> workflows) {
         var index = new HashMap<Key, Definition>();
@@ -92,10 +93,19 @@ final class Catalog {
                 versions.values().stream()
                         .map(d -> d.workflow.fingerprint())
                         .toArray(String[]::new);
+        chains =
+                versions.values().stream()
+                        .filter(d -> d.chain != null)
+                        .map(d -> d.workflow.fingerprint())
+                        .toArray(String[]::new);
     }
 
     String[] fingerprints() {
         return fingerprints;
+    }
+
+    String[] chains() {
+        return chains;
     }
 
     Definition definition(String name, int version) {

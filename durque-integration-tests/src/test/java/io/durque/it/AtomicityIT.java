@@ -115,6 +115,35 @@ class AtomicityIT extends PostgresIT {
         db.succeeded(id, "post", seen.getLast(), List.copyOf(seen));
     }
 
+    @ParameterizedTest
+    @ValueSource(strings = {"first", "second"})
+    void concurrentPureReceiptsAreIdempotentAcrossForks(String later) throws Exception {
+        var id = submit("read");
+        var lease = db.claim();
+        race(
+                () -> {
+                    engine.checkpoint(lease, "first", SqlEffect.NONE);
+                    return "first";
+                },
+                () -> {
+                    peer.checkpoint(lease, later, SqlEffect.NONE);
+                    return later;
+                });
+        var saved = db.view(id);
+        assertThat(saved.revision()).isEqualTo(later.equals("first") ? 3 : 4);
+        var earliest = engine.at(id, 3).steps().get("post").checkpoint();
+        engine.checkpoint(lease, earliest, SqlEffect.NONE);
+        assertThat(db.view(id)).isEqualTo(saved);
+        var child = engine.fork(id, 3, "replay");
+        db.finish(lease);
+        var branch = db.claim();
+        assertThat(branch.runId()).isEqualTo(child);
+        engine.checkpoint(branch, earliest, write(child, "duplicated"));
+        engine.checkpoint(
+                branch, earliest.equals("first") ? "second" : "first", write(child, "new"));
+        assertThat(db.entries(child)).containsExactly("new");
+    }
+
     private static StepResult pay(StepContext ctx) throws SQLException {
         boolean save = !ctx.input().equals("complete");
         String amount = save ? "20" : "50";

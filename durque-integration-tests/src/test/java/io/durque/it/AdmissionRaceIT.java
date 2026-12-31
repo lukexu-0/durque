@@ -166,6 +166,29 @@ class AdmissionRaceIT extends PostgresIT {
     }
 
     @Test
+    void aContestedLaterTurnCannotSuppressTheFirstGrant() throws Exception {
+        var engine = engine(Workflow.builder("front", 1).step(work()).build());
+        var first = engine.submit(new Submission("first", "front", 1, "head", "ready"));
+        var second = engine.submit(new Submission("second", "front", 1, "head", "later"));
+        try (var gate = dataSource.getConnection();
+                var sql = gate.createStatement()) {
+            gate.setAutoCommit(false);
+            sql.execute("SELECT FROM durque.tenants WHERE name = 'second' FOR UPDATE");
+            try (var _ = engine.start(WorkerConfig.defaults("available"))) {
+                try {
+                    poll().until(() -> engine.find(first).orElseThrow().status().terminal());
+                    assertThat(engine.find(first).orElseThrow().steps().get("work").output())
+                            .isEqualTo("ready");
+                    assertThat(engine.find(second).orElseThrow().revision()).isOne();
+                } finally {
+                    gate.rollback();
+                }
+                poll().until(() -> engine.find(second).orElseThrow().status().terminal());
+            }
+        }
+    }
+
+    @Test
     void aWaitingDuplicateCannotRepublishAnAlreadyAdvancedChain() throws Exception {
         var workflow =
                 Workflow.builder("chain", 1)

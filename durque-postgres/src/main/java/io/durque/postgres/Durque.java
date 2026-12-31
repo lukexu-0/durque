@@ -33,6 +33,9 @@ public final class Durque {
     private final DataSource source;
     private final Catalog catalog;
     final Set<Semaphore> idleWorkers = ConcurrentHashMap.newKeySet();
+    // Embedded pools on this engine visit the same rotation. Let a concurrent query
+    // finish before starting an identical scan, but never wait on a stalled database.
+    final Semaphore selector = new Semaphore(1, true);
 
     public Durque(DataSource dataSource, Collection<Workflow> workflows) {
         source = Objects.requireNonNull(dataSource);
@@ -145,19 +148,38 @@ public final class Durque {
     public Optional<Lease> claim(String worker, Duration lease) {
         Text.identifier(worker, "worker id");
         requireLease(lease);
-        var batch = deliveries(worker, lease, 1);
+        var batch = deliveries(worker, lease, 1, false);
         return batch.isEmpty() ? Optional.empty() : Optional.of(batch.getFirst().lease());
     }
 
-    List<Dispatch.Delivery> deliveries(String worker, Duration lease, int capacity) {
-        return Db.tx(
+    List<Dispatch.Delivery> deliveries(
+            String worker, Duration lease, int capacity, boolean preload) {
+        return Db.read(
                 source,
-                c -> {
-                    // Never hold a recovered run lock while entering a new tenant's rotation.
-                    if (Attempts.reconcile(c, catalog, 1) != 0) {
-                        c.commit();
+                connection -> {
+                    if (connection.getAutoCommit()) {
+                        var window =
+                                Dispatch.window(
+                                        connection,
+                                        catalog,
+                                        worker,
+                                        lease,
+                                        capacity,
+                                        preload ? this : null);
+                        if (window != null) {
+                            return window;
+                        }
                     }
-                    return Dispatch.claim(c, catalog, worker, lease, capacity);
+                    return Db.tx(
+                            connection,
+                            c -> {
+                                // Never hold a recovered run lock while entering a new tenant's
+                                // rotation.
+                                if (Attempts.reconcile(c, catalog, 1) != 0) {
+                                    c.commit();
+                                }
+                                return Dispatch.claim(c, catalog, worker, lease, capacity);
+                            });
                 });
     }
 
@@ -198,8 +220,13 @@ public final class Durque {
     /** Commit a progress token and its effect together; duplicate tokens never reapply a write. */
     public void checkpoint(Lease lease, String progress, SqlEffect effect) {
         Text.validate(progress, "progress");
-        var workflow = catalog.require(lease.workflow(), lease.version());
-        Db.write(source, c -> Attempts.checkpoint(c, workflow, lease, progress, effect));
+        var definition = catalog.requireDefinition(lease.workflow(), lease.version());
+        Db.read(
+                source,
+                c -> {
+                    Attempts.checkpoint(c, definition, lease, progress, effect);
+                    return null;
+                });
     }
 
     /** False means the attempt lost authority; in that case the result's effect was not invoked. */
