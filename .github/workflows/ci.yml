@@ -79,9 +79,10 @@ jobs:
           sha256sum durque-server.jar > "$RUNNER_TEMP/durque-server.jar.sha256"
       - name: Exercise the verified JAR in Compose
         run: scripts/smoke-compose
-      - name: Exercise idle delivery and compile the authenticated Gatling simulation
+      - name: Exercise idle and durable comparison workloads and compile the Gatling simulation
         run: |
           scripts/benchmark engine idle 8
+          scripts/benchmark compare 100 3 1
           ./mvnw -B -pl durque-benchmarks -am -Pgatling -DskipTests test-compile
       - name: Check the release plugin against pinned Maven Central digests before execution
         run: |
