@@ -224,6 +224,8 @@ Inspect [Grafana](http://127.0.0.1:3000/d/durque) as `admin` with `DURQUE_GRAFAN
 ```sh
 scripts/benchmark engine 500       # two embedded pools, 8 tenants, 16 outstanding
 scripts/benchmark engine idle 20   # one embedded worker, 25 ms idle between runs
+scripts/benchmark compare 2000 1 3 # runs, steps (1 or 3), trials; default: all four modes
+scripts/benchmark compare 2000 3 3 durque dbos-queue raw
 scripts/benchmark history 50000    # latest and as-of reads with deep checkpoint history
 scripts/benchmark jmh PlannerBenchmark -p width=8 -prof gc -f 1 -wi 1 -w 100ms -i 1 -r 100ms
 scripts/benchmark jmh TimerBenchmark -f 1 -wi 2 -i 3 -w 100ms -r 100ms
@@ -231,5 +233,11 @@ DURQUE_BENCH_USERS=2 DURQUE_BENCH_RAMP_SECONDS=1 scripts/benchmark gatling
 ```
 
 `engine` and `history` each start a disposable native PostgreSQL database. Engine throughput includes submission and drain; run percentiles use database creation and final revision timestamps for successful one-step flows. Idle throughput includes the deliberate gap; latency does not. History seeds consistent checkpoint deltas outside the timed section, warms both readers and validates every result. Its 20-sample p99 is the worst observation.
+
+`compare` runs each trial in a fresh JVM and native PostgreSQL cluster, rotating execution order. It uses one producer, a 20-connection pool, up to 16 outstanding workflows, and 1,000 warmups per trial. Every stage appends its index to the previous result in Java. Throughput includes submission and drain. Latency runs from before submission until a separate session observes terminal state, including the observer's 250 µs polling delay and query time. The driver checks PostgreSQL durability settings and validates committed results and step counts before printing timings.
+
+- `durque`: two embedded pools, eight execution slots each, eight tenants, full run history.
+- `dbos` and `dbos-queue`: DBOS Java 1.4.0 `startWorkflow` with a durable `runStep` per stage, either direct or through a registered queue with a 1 ms polling interval.
+- `raw`: a logged PostgreSQL queue with `FOR UPDATE SKIP LOCKED`, 16 consumers and one commit per stage. It holds the row lock while running Java and keeps only the latest output. This measures the cost of orchestration, not equivalent recovery or scheduling guarantees.
 
 JMH measures in-memory planning or timer operations, not queue throughput. Gatling submits distinct orders to `DURQUE_BENCH_URL` (default `http://127.0.0.1:8080`) with `.durque/local/benchmark.token`, or an absolute `DURQUE_BENCH_TOKEN_FILE`. Use an isolated HTTPS or loopback HTTP origin. The completion group includes polling; idempotent replays and cursor checks follow it. Reports go to `durque-benchmarks/target/gatling/`. Short runs are comparisons, not capacity estimates. Hold worker count, data distribution, poll interval, hardware and offered load fixed.
