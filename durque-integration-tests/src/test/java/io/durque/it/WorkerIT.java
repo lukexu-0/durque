@@ -13,6 +13,7 @@ import io.durque.StepResult;
 import io.durque.StepStatus;
 import io.durque.StepView;
 import io.durque.Submission;
+import io.durque.TenantPolicy;
 import io.durque.Worker;
 import io.durque.WorkerConfig;
 import io.durque.WorkerObserver;
@@ -132,6 +133,56 @@ class WorkerIT extends PostgresIT {
         @Override
         public void close() {
             release.countDown();
+        }
+    }
+
+    @Test
+    void anAdmissionWindowRespectsWeightsQuotasAndTheLastFreeSlot() throws Exception {
+        var gate = new Gate(4);
+        var flow = Workflow.builder("rotation", 1).step(Step.named("send", gate)).build();
+        var engine = new Durque(dataSource, List.of(flow));
+        engine.configureTenant("limited", new TenantPolicy(1, 1));
+        engine.configureTenant("ordinary", new TenantPolicy(1, 2));
+        engine.configureTenant("priority", new TenantPolicy(2, 2));
+        var first = engine.submit(new Submission("limited", "rotation", 1, "a", ""));
+        var blocked = engine.submit(new Submission("limited", "rotation", 1, "b", ""));
+        var second = engine.submit(new Submission("ordinary", "rotation", 1, "c", ""));
+        var third = engine.submit(new Submission("priority", "rotation", 1, "d", ""));
+        var fourth = engine.submit(new Submission("priority", "rotation", 1, "e", ""));
+        var next = engine.submit(new Submission("tail", "rotation", 1, "f", ""));
+        var window =
+                new WorkerConfig(
+                        "window",
+                        4,
+                        4,
+                        Duration.ofSeconds(30),
+                        Duration.ofMillis(50),
+                        Duration.ofSeconds(1));
+        try (var worker = engine.start(window)) {
+            try (gate) {
+                expect(gate.entered);
+                assertThat(worker.active()).isEqualTo(4);
+                for (var id : List.of(first, second, third, fourth)) {
+                    assertThat(engine.at(id, 1).steps().get("send").status())
+                            .isEqualTo(StepStatus.READY);
+                    assertThat(engine.at(id, 2).steps().get("send").status())
+                            .isEqualTo(StepStatus.RUNNING);
+                    assertThat(engine.history(id).getLast().detail()).isEqualTo("window");
+                }
+                for (var id : List.of(blocked, next)) {
+                    assertThat(engine.find(id).orElseThrow().steps().get("send").status())
+                            .isEqualTo(StepStatus.READY);
+                }
+            }
+            await().atMost(10, SECONDS)
+                    .until(() ->
+                            engine.find(blocked).orElseThrow().status().terminal()
+                                    && engine.find(next).orElseThrow().status().terminal());
+        }
+        for (var id : List.of(first, second, third, fourth, blocked, next)) {
+            var run = engine.find(id).orElseThrow();
+            assertThat(run.status()).isEqualTo(RunStatus.SUCCEEDED);
+            assertThat(run.steps().get("send").attempt()).isOne();
         }
     }
 

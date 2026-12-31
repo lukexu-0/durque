@@ -6,7 +6,6 @@ import java.sql.SQLException;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
-import java.util.Optional;
 import java.util.UUID;
 
 /** A weighted deficit round over eligible queue heads. No local state survives a claim. */
@@ -39,7 +38,7 @@ final class DispatchQueue {
                   AND coalesce(due_at, hedge_at) <= (SELECT tick FROM moment)
                 ORDER BY coalesce(due_at, hedge_at), run_id, name LIMIT 2
             ),
-            heads AS MATERIALIZED (
+            candidates AS (
                 SELECT t.name AS tenant, t.turn, t.xmin AS stamp, j.*
                 FROM durque.tenants t CROSS JOIN LATERAL (
                     SELECT r.id, r.workflow, r.version, r.traceparent, s.name, s.cost, s.bucket,
@@ -74,6 +73,8 @@ final class DispatchQueue {
                     + CAPACITY
                     + """
                         ORDER BY t.turn LIMIT %d
+                    ), heads AS MATERIALIZED (
+                        SELECT * FROM candidates ORDER BY turn LIMIT ?
                     )
                     SELECT h.*, locked.weight, coalesce(nullif(locked.deficit, 0), locked.weight) AS credit,
                            CASE WHEN locked.weight IS NULL THEN EXISTS (
@@ -86,10 +87,11 @@ final class DispatchQueue {
                     ) locked ON true ORDER BY h.turn
                     """;
 
-    // A parameterized LIMIT makes PostgreSQL cost the generic plan as a 10% scan.
-    // Give the one-head probe its own reusable plan instead of replanning every claim.
+    // The inner constant keeps PostgreSQL from planning a 10% scan of all tenants.
+    // The outer limit caps turn locks at the worker's current number of free slots.
     private static final int PAGE_SIZE = 32;
     private static final String FIRST = HEADS.formatted(1);
+    private static final String WINDOW = HEADS.formatted(8);
     private static final String MORE = HEADS.formatted(PAGE_SIZE);
 
     record Job(
@@ -141,14 +143,29 @@ final class DispatchQueue {
         return result;
     }
 
-    Optional<Job> next(Connection c, Catalog catalog) throws SQLException {
+    List<Job> next(Connection c, Catalog catalog, int capacity) throws SQLException {
         visited.clear();
+        if (capacity > 1) {
+            try (var query = c.prepareStatement(WINDOW)) {
+                Db.bind(query, catalog.fingerprints(), blockedHedges, blockedBuckets, 0L, capacity);
+                try (var rows = query.executeQuery()) {
+                    if (batch(rows)) {
+                        winner = 0;
+                        rounds = 0;
+                        return visited;
+                    }
+                }
+            }
+            // Don't make unrelated tenants wait to renew while a partial window commits.
+            // Recovery committed separately; this transaction holds only speculative locks.
+            c.rollback();
+            visited.clear();
+        }
         rounds = Long.MAX_VALUE;
-        // Read only one tenant on the common path. Page further only for expensive heads.
         long after = 0;
         for (int limit = 1; ; limit = PAGE_SIZE) {
             try (var query = c.prepareStatement(after == 0 ? FIRST : MORE)) {
-                Db.bind(query, catalog.fingerprints(), blockedHedges, blockedBuckets, after);
+                Db.bind(query, catalog.fingerprints(), blockedHedges, blockedBuckets, after, limit);
                 int scanned = 0;
                 try (var rows = query.executeQuery()) {
                     while (rows.next()) {
@@ -162,7 +179,7 @@ final class DispatchQueue {
                         }
                         // An unmatched lateral lock has no weight. Never fund a partial round.
                         if (rows.getInt("weight") == 0) {
-                            return Optional.empty();
+                            return List.of();
                         }
                         var head = new Job(rows);
                         long needed =
@@ -173,15 +190,31 @@ final class DispatchQueue {
                         }
                         visited.add(head);
                         if (needed == 0) {
-                            return Optional.of(head);
+                            return List.of(head);
                         }
                     }
                 }
                 if (scanned < limit) {
-                    return visited.isEmpty() ? Optional.empty() : Optional.of(visited.get(winner));
+                    return visited.isEmpty() ? List.of() : List.of(visited.get(winner));
                 }
             }
         }
+    }
+
+    // Each selected head exhausts its credit, so the next locked tenant really is next
+    // in the serial schedule. Never skip a contested turn, a debit or a live hedge check.
+    private boolean batch(ResultSet rows) throws SQLException {
+        while (rows.next()) {
+            if (rows.getBoolean("bypass") || rows.getInt("weight") == 0) {
+                return false;
+            }
+            var head = new Job(rows);
+            if (head.credit != head.cost || head.bucket != null || head.hedge) {
+                return false;
+            }
+            visited.add(head);
+        }
+        return true;
     }
 
     /**

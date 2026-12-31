@@ -39,58 +39,87 @@ final class Attempts {
         };
     }
 
+    private static final String INPUT =
+            """
+            r.tenant, r.input, s.checkpoint, s.output FROM durque.attempts a
+            JOIN durque.runs r ON r.id = a.run_id
+            JOIN durque.steps s ON s.run_id = a.run_id AND s.name = a.step
+            """
+                    + OWNER
+                    + " AND a.expires_at > clock_timestamp()";
+
+    // Check authority once. Separate rows avoid both repeating the input for every parent and
+    // combining potentially large outputs into a single PostgreSQL value.
+    private static final String WITH_PARENTS =
+            "WITH owned AS MATERIALIZED (SELECT a.run_id, "
+                    + INPUT
+                    + """
+                    )
+                    SELECT tenant, input, checkpoint, output, NULL::text AS parent FROM owned
+                    UNION ALL
+                    SELECT NULL, NULL, NULL, p.output, p.name FROM owned o
+                    JOIN durque.steps p ON p.run_id = o.run_id
+                    WHERE p.name = ANY (?::text[]) AND p.output IS NOT NULL
+                    """;
+
     static StepContext context(Connection c, Workflow workflow, Lease lease, Checkpointer save)
             throws SQLException {
-        var row =
-                Db.one(
-                        c,
-                        """
-                        SELECT r.tenant, r.input, s.checkpoint, s.output FROM durque.attempts a
-                        JOIN durque.runs r ON r.id = a.run_id
-                        JOIN durque.steps s ON s.run_id = a.run_id AND s.name = a.step
-                        """
-                                + OWNER
-                                + " AND a.expires_at > clock_timestamp()",
-                        rs -> context(c, workflow, lease, save, rs),
-                        identity(lease, workflow));
-        return row.orElseThrow(() -> lost(lease));
+        var step = workflow.steps().get(lease.step());
+        if (step == null) {
+            throw lost(lease);
+        }
+        var parents = step.dependencies();
+        try (var query = c.prepareStatement(parents.isEmpty() ? "SELECT " + INPUT : WITH_PARENTS)) {
+            var args = identity(lease, workflow);
+            Db.bind(query, args);
+            if (!parents.isEmpty()) {
+                query.setObject(args.length + 1, parents.toArray(String[]::new));
+            }
+            try (var rows = query.executeQuery()) {
+                return context(rows, lease, save, parents.size());
+            }
+        }
     }
 
-    private static StepContext context(
-            Connection c, Workflow workflow, Lease lease, Checkpointer save, ResultSet row)
+    private static StepContext context(ResultSet rows, Lease lease, Checkpointer save, int parents)
             throws SQLException {
-        var dependencies = workflow.step(lease.step()).dependencies();
-        int capacity = dependencies.size() + (lease.compensating() ? 1 : 0);
-        Map<String, String> outputs = capacity == 0 ? Map.of() : HashMap.newHashMap(capacity);
-        if (!dependencies.isEmpty()) {
-            Db.query(
-                    c,
-                    """
-                    SELECT name, output FROM durque.steps
-                    WHERE run_id = ? AND name = ANY (?::text[]) AND output IS NOT NULL
-                    """,
-                    parents -> {
-                        while (parents.next()) {
-                            outputs.put(parents.getString(1), parents.getString(2));
-                        }
-                        return null;
-                    },
-                    lease.runId(),
-                    dependencies.toArray(String[]::new));
+        int capacity = parents + (lease.compensating() ? 1 : 0);
+        Map<String, String> outputs = capacity > 1 ? HashMap.newHashMap(capacity) : Map.of();
+        String tenant = null;
+        String input = null;
+        String checkpoint = null;
+        while (rows.next()) {
+            // Only the subject has a tenant. UNION ALL need not return it first.
+            String owner = rows.getString(1);
+            if (owner != null) {
+                tenant = owner;
+                input = rows.getString(2);
+                checkpoint = rows.getString(3);
+                if (!lease.compensating()) {
+                    continue;
+                }
+            }
+            String name = owner == null ? rows.getString(5) : lease.step();
+            String output = rows.getString(4);
+            if (capacity == 1) {
+                outputs = Map.of(name, output);
+            } else {
+                outputs.put(name, output);
+            }
         }
-        if (lease.compensating()) {
-            outputs.put(lease.step(), row.getString("output"));
+        if (tenant == null) {
+            throw lost(lease);
         }
         return new StepContext(
                 lease.runId(),
-                row.getString("tenant"),
-                row.getString("input"),
+                tenant,
+                input,
                 lease.step(),
                 lease.attempt(),
                 lease.fence(),
                 lease.compensating(),
                 outputs,
-                row.getString("checkpoint"),
+                checkpoint,
                 save);
     }
 
@@ -101,14 +130,13 @@ final class Attempts {
     // Match the immutable fence identity here. Lock the run in its own statement so the next
     // snapshot sees every hedge admitted while we waited, including a newly inserted sibling.
     private static boolean lock(Connection c, Workflow workflow, Lease lease) throws SQLException {
-        return Db.one(
-                        c,
-                        "SELECT r.id FROM durque.runs r JOIN durque.attempts a ON a.run_id = r.id "
-                                + OWNER
-                                + " FOR NO KEY UPDATE OF r",
-                        row -> true,
-                        identity(lease, workflow))
-                .isPresent();
+        return Db.query(
+                c,
+                "SELECT FROM durque.runs r JOIN durque.attempts a ON a.run_id = r.id "
+                        + OWNER
+                        + " FOR NO KEY UPDATE OF r",
+                ResultSet::next,
+                identity(lease, workflow));
     }
 
     // Recheck both mutable facts. A pure lock wait does not cause PostgreSQL to re-evaluate a
@@ -173,40 +201,110 @@ final class Attempts {
         }
     }
 
-    static boolean complete(Connection c, Workflow workflow, Lease lease, StepResult result)
+    // Sibling CTEs share a snapshot. Read the subject from RETURNING, never from the table.
+    private static final String SNAPSHOT =
+            FENCED
+                    + """
+                    , finished AS (
+                        UPDATE durque.attempts a SET finished_at = clock_timestamp(),
+                            status = CASE WHEN a.fence = l.fence THEN 'SUCCEEDED' ELSE 'REVOKED' END
+                        FROM live l WHERE a.run_id = l.run_id AND a.step = l.step AND a.status = 'ACTIVE'
+                        RETURNING a.run_id, a.step, a.compensating, a.status
+                    ), published AS (
+                        UPDATE durque.steps s SET error = NULL, hedge_at = NULL,
+                            status = CASE WHEN f.compensating THEN 'COMPENSATED' ELSE 'SUCCEEDED' END,
+                            output = CASE WHEN f.compensating THEN s.output ELSE ? END,
+                            route = CASE WHEN f.compensating THEN s.route ELSE ? END
+                        FROM finished f WHERE f.status = 'SUCCEEDED' AND s.run_id = f.run_id AND s.name = f.step
+                        RETURNING s.run_id, s.name, s.status, s.attempt, s.route
+                    )
+                    SELECT name, status, attempt, route FROM published
+                    UNION ALL
+                    SELECT s.name, s.status, s.attempt, s.route FROM durque.steps s
+                    JOIN published p ON p.run_id = s.run_id AND p.name <> s.name
+                    """;
+
+    // A chain has one active step and no hedge. Lock the run before the attempt, then
+    // test expiry *after* both waits. No newer sibling can be hidden by this snapshot.
+    private static final String CHAIN =
+            """
+            WITH owned AS MATERIALIZED (
+                SELECT a.fence FROM durque.runs r JOIN durque.attempts a ON a.run_id = r.id
+            """
+                    + OWNER
+                    + """
+                        AND current_setting('transaction_isolation') = 'read committed'
+                        FOR NO KEY UPDATE OF r
+                    ), locked AS MATERIALIZED (
+                        SELECT a.fence, a.expires_at FROM owned o JOIN durque.attempts a USING (fence)
+                        WHERE a.status = 'ACTIVE' FOR UPDATE OF a
+                    ), finished AS (
+                        UPDATE durque.attempts a SET finished_at = clock_timestamp(), status = 'SUCCEEDED'
+                        FROM locked l WHERE a.fence = l.fence AND l.expires_at > clock_timestamp()
+                        RETURNING a.run_id, a.step
+                    ), transition AS (
+                        SELECT f.*, ?::text AS successor FROM finished f
+                    ), published AS (
+                        UPDATE durque.steps s SET status = 'SUCCEEDED', output = ?, route = ?, error = NULL
+                        FROM finished f WHERE s.run_id = f.run_id AND s.name = f.step
+                        RETURNING s.*
+                    ), released AS (
+                        UPDATE durque.steps s SET status = 'READY',
+                            due_at = clock_timestamp() + ? * interval '1 millisecond'
+                        FROM transition t WHERE s.run_id = t.run_id AND s.name = t.successor
+                        RETURNING s.*
+                    ), delta AS (
+                        TABLE published UNION ALL TABLE released
+                    ), bumped AS (
+                        UPDATE durque.runs r SET revision = revision + 1, updated_at = clock_timestamp(),
+                            status = CASE WHEN t.successor IS NULL THEN 'SUCCEEDED' ELSE 'RUNNING' END
+                        FROM transition t WHERE r.id = t.run_id
+                        RETURNING r.id, r.revision, r.updated_at, r.status, t.step
+                    ), header AS (
+                        INSERT INTO durque.history (run_id, revision, at, status, event, step)
+                        SELECT id, revision, updated_at, status, 'SUCCEEDED', step FROM bumped
+                        RETURNING run_id, revision
+                    )
+                    """
+                    + Runs.SAVE_DELTA;
+
+    static boolean complete(
+            Connection c, Catalog.Definition definition, Lease lease, StepResult result)
+            throws SQLException {
+        var workflow = definition.workflow;
+        if (definition.chain != null
+                && !lease.compensating()
+                && result.effect() == SqlEffect.NONE
+                && c.getAutoCommit()) {
+            var successor = definition.chain.get(lease.step());
+            try (var query = c.prepareStatement(CHAIN)) {
+                var owner = identity(lease, workflow);
+                Db.bind(query, owner);
+                query.setString(owner.length + 1, successor == null ? null : successor.name());
+                query.setString(owner.length + 2, result.output());
+                query.setString(owner.length + 3, result.route());
+                query.setLong(
+                        owner.length + 4, successor == null ? 0 : successor.delay().toMillis());
+                if (query.executeUpdate() != 0) {
+                    return true;
+                }
+                // No writes: distinguish a lost fence from a pool requiring an explicit
+                // READ COMMITTED transaction. Don't probe isolation for every success.
+                if (c.getTransactionIsolation() == Connection.TRANSACTION_READ_COMMITTED) {
+                    return false;
+                }
+            }
+        }
+        return Db.tx(c, tx -> advance(tx, workflow, lease, result));
+    }
+
+    private static boolean advance(Connection c, Workflow workflow, Lease lease, StepResult result)
             throws SQLException {
         if (!lock(c, workflow, lease)) {
             return false;
         }
-        // Sibling CTEs share a snapshot. Use RETURNING for the subject and read only other
-        // steps from the table. A lost fence publishes nothing, including no business effect.
         var states =
-                Db.query(
-                        c,
-                        FENCED
-                                + """
-                                , finished AS (
-                                    UPDATE durque.attempts a SET finished_at = clock_timestamp(),
-                                        status = CASE WHEN a.fence = l.fence THEN 'SUCCEEDED' ELSE 'REVOKED' END
-                                    FROM live l WHERE a.run_id = l.run_id AND a.step = l.step AND a.status = 'ACTIVE'
-                                    RETURNING a.run_id, a.step, a.compensating, a.status
-                                ), published AS (
-                                    UPDATE durque.steps s SET error = NULL, hedge_at = NULL,
-                                        status = CASE WHEN f.compensating THEN 'COMPENSATED' ELSE 'SUCCEEDED' END,
-                                        output = CASE WHEN f.compensating THEN s.output ELSE ? END,
-                                        route = CASE WHEN f.compensating THEN s.route ELSE ? END
-                                    FROM finished f WHERE f.status = 'SUCCEEDED' AND s.run_id = f.run_id AND s.name = f.step
-                                    RETURNING s.run_id, s.name, s.status, s.attempt, s.route
-                                )
-                                SELECT name, status, attempt, route FROM published
-                                UNION ALL
-                                SELECT s.name, s.status, s.attempt, s.route FROM durque.steps s
-                                JOIN published p ON p.run_id = s.run_id AND p.name <> s.name
-                                """,
-                        Runs::states,
-                        lease.fence(),
-                        result.output(),
-                        result.route());
+                Db.query(c, SNAPSHOT, Runs::states, lease.fence(), result.output(), result.route());
         if (states.isEmpty()) {
             return false;
         }

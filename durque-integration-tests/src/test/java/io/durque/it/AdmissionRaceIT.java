@@ -9,6 +9,7 @@ import io.durque.Step;
 import io.durque.StepResult;
 import io.durque.Submission;
 import io.durque.TenantPolicy;
+import io.durque.WorkerConfig;
 import io.durque.Workflow;
 import io.durque.postgres.Durque;
 import io.durque.postgres.Lease;
@@ -27,6 +28,7 @@ import java.util.concurrent.Future;
 import org.awaitility.core.ConditionFactory;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -126,8 +128,80 @@ class AdmissionRaceIT extends PostgresIT {
             }
             assertThat(claim.get(5, SECONDS)).isEmpty();
             assertThat(owner.complete(lease, StepResult.complete("done"))).isTrue();
-            assertThat(other.claim("after", LEASE).orElseThrow().runId()).isEqualTo(queued);
+            var next = other.claim("after", LEASE).orElseThrow();
+            assertThat(next.runId()).isEqualTo(queued);
+            assertThat(other.complete(next, StepResult.complete("delivered"))).isTrue();
+            assertThat(other.find(queued).orElseThrow().steps().get(next.step()).output())
+                    .isEqualTo("delivered");
         }
+    }
+
+    @ParameterizedTest
+    @CsvSource({"2, 1", "4, 2"})
+    void aDelayedBatchDoesNotBlockRenewalBeyondItsTurn(int slots, int weight) throws Exception {
+        var engine = engine(Workflow.builder("tasks", 1).step(work()).build());
+        engine.configureTenant("first", new TenantPolicy(weight, 2));
+        engine.configureTenant("second", new TenantPolicy(1, 2));
+        engine.submit(new Submission("independent", "tasks", 1, "running", ""));
+        var live = engine.claim("peer", LEASE).orElseThrow();
+        for (var tenant : List.of("first", "second", "independent")) {
+            engine.submit(new Submission(tenant, "tasks", 1, "waiting", ""));
+        }
+        var config = new WorkerConfig("batch", slots, slots, LEASE, Duration.ofMillis(50), LEASE);
+        try (var gate = dataSource.getConnection();
+                var sql = gate.createStatement();
+                var threads = Executors.newVirtualThreadPerTaskExecutor()) {
+            gate.setAutoCommit(false);
+            sql.execute("SELECT pg_advisory_xact_lock(hashtext('INSERT:batch'))");
+            try (var _ = engine.start(config)) {
+                try {
+                    awaitWaiter(gate, Instant.EPOCH);
+                    var renewal = threads.submit(() -> engine.heartbeat(live, LEASE));
+                    assertThat(renewal.get(5, SECONDS)).isTrue();
+                } finally {
+                    gate.rollback();
+                }
+            }
+        }
+    }
+
+    @Test
+    void aWaitingDuplicateCannotRepublishAnAlreadyAdvancedChain() throws Exception {
+        var workflow =
+                Workflow.builder("chain", 1)
+                        .step(work())
+                        .step(
+                                Step.named("later", ctx -> StepResult.complete(ctx.input()))
+                                        .after("work")
+                                        .delay(Duration.ofHours(1)))
+                        .build();
+        var engine = engine(workflow);
+        var id = engine.submit(new Submission("shop", "chain", 1, "request", "value"));
+        var lease = engine.claim("original", LEASE).orElseThrow();
+        try (var gate = dataSource.getConnection();
+                var lock = gate.createStatement();
+                var threads = Executors.newVirtualThreadPerTaskExecutor()) {
+            gate.setAutoCommit(false);
+            lock.execute("SELECT pg_advisory_xact_lock(hashtext('UPDATE:original'))");
+            var first = threads.submit(() -> engine.complete(lease, StepResult.complete("first")));
+            Future<Boolean> duplicate;
+            try {
+                int committing = awaitWaiter(gate, Instant.EPOCH);
+                duplicate =
+                        threads.submit(() -> engine.complete(lease, StepResult.complete("stale")));
+                poll().until(() -> waiter(gate, committing, Instant.EPOCH) != null);
+            } finally {
+                gate.rollback();
+            }
+            assertThat(first.get(5, SECONDS)).isTrue();
+            assertThat(duplicate.get(5, SECONDS)).isFalse();
+        }
+        var run = engine.find(id).orElseThrow();
+        assertThat(run.revision()).isEqualTo(3);
+        assertThat(run.steps().get("work").output()).isEqualTo("first");
+        assertThat(run.steps().get("later").dueAt()).isAfter(run.updatedAt().plusSeconds(3500));
+        assertThat(engine.at(id, 3)).isEqualTo(run);
+        assertThat(engine.claim("early", LEASE)).isEmpty();
     }
 
     @ParameterizedTest

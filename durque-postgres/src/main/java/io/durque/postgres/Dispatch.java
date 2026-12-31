@@ -7,8 +7,9 @@ import java.sql.Connection;
 import java.sql.SQLException;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.List;
 import java.util.NoSuchElementException;
-import java.util.Optional;
+import java.util.UUID;
 
 final class Dispatch {
     private Dispatch() {}
@@ -117,15 +118,16 @@ final class Dispatch {
                 == 1;
     }
 
-    static Optional<Delivery> claim(Connection c, Catalog catalog, String worker, Duration lease)
+    static List<Delivery> claim(
+            Connection c, Catalog catalog, String worker, Duration lease, int capacity)
             throws SQLException {
         var queue = new DispatchQueue();
         while (true) {
-            var round = queue.next(c, catalog);
-            if (round.isEmpty()) {
-                return Optional.empty();
+            var jobs = queue.next(c, catalog, capacity);
+            if (jobs.isEmpty()) {
+                return List.of();
             }
-            var job = round.get();
+            var job = jobs.getFirst();
             Instant primaryExpiry = null;
             if (job.hedge()) {
                 var primary =
@@ -150,82 +152,120 @@ final class Dispatch {
                 queue.skipBucket(job.bucket());
                 continue;
             }
-            long balance = queue.settlePeers(c);
-            var started = start(c, job, worker, lease, primaryExpiry, balance);
-            if (started.isEmpty()) {
+            long balance = jobs.size() == 1 ? queue.settlePeers(c) : 0;
+            var started = start(c, jobs, worker, lease, primaryExpiry, balance);
+            if (started.size() != jobs.size()) {
                 // The quota changed before the turn lock, or an eligible primary expired.
                 // The transaction owns only this claim; unwind every speculative debit.
                 c.rollback();
+                capacity = 1;
                 continue;
             }
-            Runs.record(c, job.runId(), job.hedge() ? "SPECULATED" : "CLAIMED", job.name(), worker);
             return started;
         }
     }
 
-    private static Optional<Delivery> start(
-            Connection c,
-            DispatchQueue.Job job,
-            String worker,
-            Duration lease,
-            Instant primaryExpiry,
-            long balance)
-            throws SQLException {
-        // Anchor the watchdog here, not before pool checkout, recovery or waiting for credit.
-        var requested = WorkerTimers.now();
-        return Db.one(
-                c,
-                """
-                WITH moment AS MATERIALIZED (SELECT clock_timestamp() AS tick),
-                entitled AS (
-                    UPDATE durque.tenants t SET deficit = ?,
-                        turn = CASE WHEN ? THEN nextval('durque.turns') ELSE turn END
-                    WHERE t.name = ?
-                """
-                        + DispatchQueue.CAPACITY
-                        + """
-                            RETURNING t.name
-                        ),
-                        started AS (
-                            INSERT INTO durque.attempts
-                                (run_id, step, attempt, worker, speculative, compensating, status, started_at, expires_at, tenant)
-                            SELECT s.run_id, s.name, s.attempt + CASE WHEN s.status = 'RUNNING' THEN 0 ELSE 1 END,
-                                   ?, s.status = 'RUNNING', s.status = 'COMPENSATION_READY', 'ACTIVE', m.tick,
-                                   m.tick + ? * interval '1 millisecond', entitled.name
-                            FROM durque.steps s CROSS JOIN moment m CROSS JOIN entitled
-                            WHERE s.run_id = ? AND s.name = ? AND (s.status <> 'RUNNING' OR m.tick < ?::timestamptz)
-                            RETURNING *
-                        )
+    // Allocate turns in the order selected by the scheduler, not in UPDATE plan order.
+    // Recheck quotas under the turn locks in this fresh snapshot. Publish each claim
+    // and its audit revision together, using RETURNING rather than stale sibling reads.
+    private static final String START =
+            """
+            WITH moment AS MATERIALIZED (SELECT clock_timestamp() AS tick),
+            jobs AS MATERIALIZED (
+                SELECT j.*, CASE WHEN ? THEN nextval('durque.turns') END AS next_turn
+                FROM unnest(?::text[], ?::uuid[], ?::text[]) WITH ORDINALITY j(tenant, run_id, name, pos)
+                -- Bound the generic plan as well as the input. Without a bound PostgreSQL
+                -- can replan this entire write for every small, differently sized array.
+                ORDER BY pos LIMIT ?
+            ), entitled AS (
+                UPDATE durque.tenants t SET deficit = ?, turn = coalesce(j.next_turn, t.turn)
+                FROM jobs j WHERE t.name = j.tenant
+            """
+                    + DispatchQueue.CAPACITY
+                    + """
+                        RETURNING j.*
+                    ), started AS (
+                        INSERT INTO durque.attempts
+                            (run_id, step, attempt, worker, speculative, compensating, status, started_at, expires_at, tenant)
+                        SELECT s.run_id, s.name, s.attempt + CASE WHEN s.status = 'RUNNING' THEN 0 ELSE 1 END,
+                               ?, s.status = 'RUNNING', s.status = 'COMPENSATION_READY', 'ACTIVE', m.tick,
+                               m.tick + ? * interval '1 millisecond', j.tenant
+                        FROM entitled j JOIN durque.steps s ON s.run_id = j.run_id AND s.name = j.name
+                        CROSS JOIN moment m WHERE s.status <> 'RUNNING' OR m.tick < ?::timestamptz
+                        ORDER BY j.pos
+                        RETURNING *
+                    ), delta AS (
                         UPDATE durque.steps s SET
                             status = CASE WHEN a.compensating THEN 'COMPENSATING' ELSE 'RUNNING' END,
                             attempt = a.attempt, due_at = NULL,
                             hedge_at = CASE WHEN NOT a.speculative AND NOT a.compensating
                                             THEN a.started_at + s.speculate_ms * interval '1 millisecond' END
                         FROM started a WHERE s.run_id = a.run_id AND s.name = a.step
-                        RETURNING a.attempt, a.fence, a.speculative, a.compensating, a.expires_at
-                        """,
-                rs ->
-                        new Delivery(
-                                new Lease(
-                                        job.runId(),
-                                        job.workflow(),
-                                        job.version(),
-                                        job.name(),
-                                        rs.getInt("attempt"),
-                                        rs.getLong("fence"),
-                                        worker,
-                                        rs.getBoolean("speculative"),
-                                        rs.getBoolean("compensating"),
-                                        Db.instant(rs, "expires_at")),
-                                requested,
-                                job.traceParent()),
-                balance,
+                        RETURNING s.*
+                    ), bumped AS (
+                        UPDATE durque.runs r SET revision = revision + 1, updated_at = clock_timestamp()
+                        FROM started a WHERE r.id = a.run_id
+                        RETURNING r.id, r.revision, r.updated_at, r.status, a.speculative, a.step, a.worker
+                    ), header AS (
+                        INSERT INTO durque.history (run_id, revision, at, status, event, step, detail)
+                        SELECT id, revision, updated_at, status,
+                               CASE WHEN speculative THEN 'SPECULATED' ELSE 'CLAIMED' END, step, worker
+                        FROM bumped RETURNING run_id, revision
+                    ), saved AS (
+                    """
+                    + Runs.SAVE_DELTA
+                    + """
+                    )
+                    SELECT j.pos, a.attempt, a.fence, a.speculative, a.compensating, a.expires_at
+                    FROM started a JOIN jobs j USING (run_id) ORDER BY j.pos
+                    """;
+
+    private static List<Delivery> start(
+            Connection c,
+            List<DispatchQueue.Job> jobs,
+            String worker,
+            Duration lease,
+            Instant primaryExpiry,
+            long balance)
+            throws SQLException {
+        var tenants = new String[jobs.size()];
+        var runs = new UUID[jobs.size()];
+        var names = new String[jobs.size()];
+        for (int i = 0; i < jobs.size(); i++) {
+            var job = jobs.get(i);
+            tenants[i] = job.tenant();
+            runs[i] = job.runId();
+            names[i] = job.name();
+        }
+        // Anchor the watchdog here, not before pool checkout, recovery or waiting for credit.
+        var requested = WorkerTimers.now();
+        return Db.list(
+                c,
+                START,
+                rs -> {
+                    var job = jobs.get(rs.getInt("pos") - 1);
+                    var granted =
+                            new Lease(
+                                    job.runId(),
+                                    job.workflow(),
+                                    job.version(),
+                                    job.name(),
+                                    rs.getInt("attempt"),
+                                    rs.getLong("fence"),
+                                    worker,
+                                    rs.getBoolean("speculative"),
+                                    rs.getBoolean("compensating"),
+                                    Db.instant(rs, "expires_at"));
+                    return new Delivery(granted, requested, job.traceParent());
+                },
                 balance == 0,
-                job.tenant(),
+                tenants,
+                runs,
+                names,
+                jobs.size(),
+                balance,
                 worker,
                 lease.toMillis(),
-                job.runId(),
-                job.name(),
                 primaryExpiry);
     }
 }

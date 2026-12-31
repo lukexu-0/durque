@@ -52,7 +52,7 @@ public final class Durque {
 
     /** Idempotent within a tenant. A conflicting use of the same key is rejected. */
     public UUID submit(Submission request) {
-        return published(Db.tx(source, c -> Submissions.create(c, catalog, request, null)));
+        return published(Db.read(source, c -> Submissions.standalone(c, catalog, request)));
     }
 
     /** Join a caller-owned application transaction. This method never commits or closes it. */
@@ -62,7 +62,7 @@ public final class Durque {
                 throw new IllegalArgumentException(
                         "Submission requires an open application transaction");
             }
-            return Submissions.create(transaction, catalog, request, null);
+            return Submissions.enlisted(transaction, catalog, request);
         } catch (SQLException e) {
             throw Db.failure(e);
         }
@@ -78,7 +78,7 @@ public final class Durque {
     }
 
     public RunView at(UUID id, long revision) {
-        return Db.read(source, c -> Runs.at(c, id, revision));
+        return Db.read(source, c -> Runs.at(c, id, revision, null));
     }
 
     public List<HistoryEntry> history(UUID id) {
@@ -89,7 +89,8 @@ public final class Durque {
      * Branch saved state, not application data. New work gets a new run identity and fresh fences.
      */
     public UUID fork(UUID id, long revision, String newKey) {
-        return published(Db.tx(source, c -> Submissions.fork(c, catalog, id, revision, newKey)));
+        return published(
+                Db.tx(source, c -> Submissions.fork(c, catalog, id, revision, newKey, null)));
     }
 
     private UUID published(UUID id) {
@@ -144,10 +145,11 @@ public final class Durque {
     public Optional<Lease> claim(String worker, Duration lease) {
         Text.identifier(worker, "worker id");
         requireLease(lease);
-        return delivery(worker, lease).map(Dispatch.Delivery::lease);
+        var batch = deliveries(worker, lease, 1);
+        return batch.isEmpty() ? Optional.empty() : Optional.of(batch.getFirst().lease());
     }
 
-    Optional<Dispatch.Delivery> delivery(String worker, Duration lease) {
+    List<Dispatch.Delivery> deliveries(String worker, Duration lease, int capacity) {
         return Db.tx(
                 source,
                 c -> {
@@ -155,7 +157,7 @@ public final class Durque {
                     if (Attempts.reconcile(c, catalog, 1) != 0) {
                         c.commit();
                     }
-                    return Dispatch.claim(c, catalog, worker, lease);
+                    return Dispatch.claim(c, catalog, worker, lease, capacity);
                 });
     }
 
@@ -202,8 +204,8 @@ public final class Durque {
 
     /** False means the attempt lost authority; in that case the result's effect was not invoked. */
     public boolean complete(Lease lease, StepResult result) {
-        var workflow = catalog.require(lease.workflow(), lease.version());
-        return Db.tx(source, c -> Attempts.complete(c, workflow, lease, result));
+        var definition = catalog.requireDefinition(lease.workflow(), lease.version());
+        return Db.read(source, c -> Attempts.complete(c, definition, lease, result));
     }
 
     public boolean fail(Lease lease, Throwable failure) {

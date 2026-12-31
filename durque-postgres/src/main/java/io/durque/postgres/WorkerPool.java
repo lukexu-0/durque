@@ -103,16 +103,22 @@ final class WorkerPool implements Worker {
                 if (closing) {
                     return;
                 }
-                if (active() >= limit()) {
+                // Active can only decrease while this loop isn't admitting. Don't subtract
+                // a post-drain count from a limit sampled before a health downgrade.
+                int running = active();
+                int capacity = limit() - running;
+                if (capacity <= 0) {
                     changed.acquire();
                     continue;
                 }
                 try {
-                    var delivery = engine.delivery(config.id(), config.lease());
-                    if (delivery.isPresent()) {
+                    var batch = engine.deliveries(config.id(), config.lease(), capacity);
+                    if (!batch.isEmpty()) {
                         yieldNanos = INITIAL_YIELD_NANOS;
-                        active.incrementAndGet();
-                        actions.execute(new Attempt(delivery.get()));
+                        active.addAndGet(batch.size());
+                        for (var delivery : batch) {
+                            actions.execute(new Attempt(delivery));
+                        }
                         reportConcurrency();
                     } else {
                         // Register before probing so a submission racing the empty claim wakes us.

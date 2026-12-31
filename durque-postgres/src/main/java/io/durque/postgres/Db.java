@@ -46,28 +46,28 @@ final class Db {
     }
 
     static <T> T tx(DataSource source, Work<T> work) {
-        return read(
-                source,
-                c -> {
-                    // Admission needs a new snapshot after acquiring the tenant lock. A host pool
-                    // may default to REPEATABLE READ. Never change a caller-owned transaction.
-                    if (c.getTransactionIsolation() != Connection.TRANSACTION_READ_COMMITTED) {
-                        c.setTransactionIsolation(Connection.TRANSACTION_READ_COMMITTED);
-                    }
-                    c.setAutoCommit(false);
-                    try {
-                        T result = work.apply(c);
-                        c.commit();
-                        return result;
-                    } catch (Throwable failure) {
-                        try {
-                            c.rollback();
-                        } catch (SQLException rollback) {
-                            failure.addSuppressed(rollback);
-                        }
-                        throw failure;
-                    }
-                });
+        return read(source, c -> tx(c, work));
+    }
+
+    static <T> T tx(Connection c, Work<T> work) throws SQLException {
+        // Admission needs a new snapshot after acquiring the tenant lock. A host pool
+        // may default to REPEATABLE READ. Never change a caller-owned transaction.
+        if (c.getTransactionIsolation() != Connection.TRANSACTION_READ_COMMITTED) {
+            c.setTransactionIsolation(Connection.TRANSACTION_READ_COMMITTED);
+        }
+        c.setAutoCommit(false);
+        try {
+            T result = work.apply(c);
+            c.commit();
+            return result;
+        } catch (Throwable failure) {
+            try {
+                c.rollback();
+            } catch (SQLException rollback) {
+                failure.addSuppressed(rollback);
+            }
+            throw failure;
+        }
     }
 
     static DurqueException failure(SQLException cause) {

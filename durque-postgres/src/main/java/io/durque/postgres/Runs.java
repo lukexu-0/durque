@@ -40,15 +40,18 @@ final class Runs {
         return Db.one(c, FIND + OWNED, row -> view(c, row), id, tenant);
     }
 
-    static RunView at(Connection c, UUID id, long revision) throws SQLException {
-        return Db.one(c, AT, row -> view(c, row), id, revision)
-                .orElseThrow(() ->
-                        new NoSuchElementException("Unknown revision: " + id + "@" + revision));
+    static RunView at(Connection c, UUID id, long revision, String tenant) throws SQLException {
+        return header(c, id, revision, tenant, row -> view(c, row));
     }
 
-    static RunView at(Connection c, UUID id, long revision, String tenant) throws SQLException {
-        return Db.one(c, AT + OWNED, row -> view(c, row), id, revision, tenant)
-                .orElseThrow(Runs::notFound);
+    static <T> T header(Connection c, UUID id, long revision, String tenant, Db.Row<T> read)
+            throws SQLException {
+        if (tenant != null) {
+            return Db.one(c, AT + OWNED, read, id, revision, tenant).orElseThrow(Runs::notFound);
+        }
+        return Db.one(c, AT, read, id, revision)
+                .orElseThrow(() ->
+                        new NoSuchElementException("Unknown revision: " + id + "@" + revision));
     }
 
     private static NoSuchElementException notFound() {
@@ -193,16 +196,24 @@ final class Runs {
             )
             """;
 
-    // Creation/fork records every node. Other events record the subject plus any planner delta.
-    private static final String HISTORY =
+    private static final String APPEND =
             """
             INSERT INTO durque.step_history
                 (run_id, name, revision, status, attempt, output, route, checkpoint, error, due_at)
             SELECT s.run_id, s.name, h.revision, s.status, s.attempt, s.output, s.route,
                    s.checkpoint, s.error, s.due_at
-            FROM durque.steps s JOIN header h ON h.run_id = s.run_id
-            WHERE h.step IS NULL OR s.name = h.step
             """;
+
+    // Fused writes pass the new rows via RETURNING in delta; rereading the table
+    // would record pre-transition values under the new revision.
+    static final String SAVE_DELTA = APPEND + "FROM delta s JOIN header h USING (run_id)\n";
+
+    private static final String HISTORY =
+            APPEND
+                    + """
+                    FROM durque.steps s JOIN header h ON h.run_id = s.run_id
+                    WHERE s.name = h.step
+                    """;
 
     static void record(Connection c, UUID id, String event, String step, String detail)
             throws SQLException {

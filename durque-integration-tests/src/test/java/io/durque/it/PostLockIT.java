@@ -27,6 +27,7 @@ import org.junit.jupiter.params.provider.EnumSource;
 class PostLockIT extends PostgresIT {
     private enum Write {
         COMPLETE,
+        COMPLETE_WITHOUT_EFFECT,
         CHECKPOINT,
         FAIL,
         HEARTBEAT
@@ -79,6 +80,8 @@ class PostLockIT extends PostgresIT {
                                     engine.complete(
                                             lease, StepResult.complete("stale").withEffect(effect)))
                             .isFalse();
+            case COMPLETE_WITHOUT_EFFECT ->
+                    assertThat(engine.complete(lease, StepResult.complete("stale"))).isFalse();
             case CHECKPOINT ->
                     assertThatThrownBy(() -> engine.checkpoint(lease, "stale", effect))
                             .isInstanceOf(LostLeaseException.class);

@@ -43,13 +43,7 @@ public final class TenantRuns {
 
     /** Authorize the source revision before resolving the new key in the same transaction. */
     public UUID fork(UUID id, long revision, String newKey) {
-        UUID child =
-                Db.tx(
-                        source,
-                        c -> {
-                            var parent = Runs.at(c, id, revision, tenant);
-                            return Submissions.fork(c, catalog, parent, newKey);
-                        });
+        UUID child = Db.tx(source, c -> Submissions.fork(c, catalog, id, revision, newKey, tenant));
         published.run();
         return child;
     }
