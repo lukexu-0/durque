@@ -30,6 +30,9 @@ public final class Step {
     final List<Input> inputs;
 
     private Step(Builder b) {
+        if (b.action instanceof LocalChain && b.speculateAfter != null) {
+            throw new IllegalArgumentException("Local chains require an exclusive step");
+        }
         name = b.name;
         action = b.action;
         dependencies =

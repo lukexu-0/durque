@@ -177,6 +177,22 @@ class WorkflowTest {
                 .isNotEqualTo(fingerprint(Step.named("book", RUN).after("check")));
     }
 
+    @Test
+    void localCheckpointLayoutsCannotBeSubstitutedOrHedged() {
+        LocalChain.Stage strip = String::strip;
+        var pair = LocalChain.of(List.of(strip, strip));
+        var triple = LocalChain.of(List.of(strip, strip, strip));
+        assertThat(fingerprint(Step.named("book", pair)))
+                .isNotIn(
+                        fingerprint(Step.named("book", triple)),
+                        fingerprint(Step.named("book", RUN)));
+        assertThatIllegalArgumentException()
+                .isThrownBy(() ->
+                        fingerprint(
+                                Step.named("book", pair).speculateAfter(Duration.ofSeconds(1))));
+        assertThatIllegalArgumentException().isThrownBy(() -> LocalChain.of(List.of()));
+    }
+
     private static String fingerprint(Step.Builder step) {
         return workflow(1).step(step).build().fingerprint();
     }

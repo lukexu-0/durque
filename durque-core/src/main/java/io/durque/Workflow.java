@@ -125,6 +125,15 @@ public final class Workflow {
                             step.speculateAfter() == null ? -1 : step.speculateAfter().toMillis());
                     writeText(out, step.bucket());
                     out.writeInt(step.cost());
+                    // A negative input count tags a local checkpoint layout. Existing
+                    // ordinary DAGs retain their exact on-disk fingerprint.
+                    if (step.action() instanceof LocalChain
+                            || step.compensation() instanceof LocalChain) {
+                        out.writeInt(-1);
+                        out.writeInt(step.action() instanceof LocalChain chain ? chain.size() : 0);
+                        out.writeInt(
+                                step.compensation() instanceof LocalChain undo ? undo.size() : 0);
+                    }
                     out.writeInt(step.inputs.size());
                     for (var input : step.inputs) {
                         writeText(out, input.name());
