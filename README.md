@@ -118,6 +118,21 @@ For a caller-managed transaction, call `engine.signal()` **after** a successful 
 - **Failures:** `.retry(n, initialBackoff)` counts the original attempt and uses capped exponential backoff. Exhaustion cancels unfinished work and revokes its leases. Completed steps with `.compensate(action)` unwind in reverse topological order, one at a time. Compensation has its own retry budget. `COMPENSATION_FAILED` requires intervention. Intermediate checkpoint effects of an unfinished step are already committed and need their own business recovery policy.
 - **Deployments:** persisted runs are pinned to workflow name, version and a graph fingerprint. The digest includes revision and declared options, not Java bytecode. Bump the version for changed handlers and use `.revision(...)` to identify handler semantics. Deploy workers serving both versions before switching producers. Retire old code only after old runs and compensations drain. Workers skip unknown fingerprints; a mismatched definition cannot publish new runs under an existing version.
 
+### Local sequential stages
+
+Use `LocalChain` for short sequential operations that share one worker slot and retry policy. Each intermediate output is checkpointed before the next stage runs. A retry or replacement worker resumes with the last committed output. The final output is the step result.
+
+```java
+var process = io.durque.LocalChain.of(java.util.List.of(
+        text -> text.strip(),
+        text -> text.toLowerCase(java.util.Locale.ROOT),
+        text -> text.replace(' ', '-')));
+var workflow = Workflow.builder("slug", 1).revision("normalize-v1")
+        .step(Step.named("normalize", process)).build();
+```
+
+Use this on a non-speculative root step. A stage may run again if its result didn't commit. Change the workflow version and revision when changing the stage sequence or logic. Use separate DAG nodes instead when stages need their own tenant turns, pause boundaries, rate limits, deadlines, compensations or dispatch to another JVM.
+
 ## Scheduling
 
 The Spring starter starts a worker when a `DataSource` and workflows are present. Set `durque.worker.enabled=false` for a submission-only process. Worker properties under `durque.worker` include `id`, `min-concurrency` (2), `max-concurrency` (32), `lease` (30s), `poll-interval` (200ms) and `target-latency` (500ms). Pool shutdown drains admitted actions; set timeouts on external calls. Allow connection headroom for heartbeats and foreground application work.
@@ -224,8 +239,8 @@ Inspect [Grafana](http://127.0.0.1:3000/d/durque) as `admin` with `DURQUE_GRAFAN
 ```sh
 scripts/benchmark engine 500       # two embedded pools, 8 tenants, 16 outstanding
 scripts/benchmark engine idle 20   # one embedded worker, 25 ms idle between runs
-scripts/benchmark compare 2000 1 3 # runs, steps (1 or 3), trials; default: all four modes
-scripts/benchmark compare 2000 3 3 durque dbos-queue raw
+scripts/benchmark compare 2000 1 3 # runs, steps (1 or 3), trials
+scripts/benchmark compare 2000 3 4 durque durque-local dbos dbos-queue
 scripts/benchmark history 50000    # latest and as-of reads with deep checkpoint history
 scripts/benchmark jmh PlannerBenchmark -p width=8 -prof gc -f 1 -wi 1 -w 100ms -i 1 -r 100ms
 scripts/benchmark jmh TimerBenchmark -f 1 -wi 2 -i 3 -w 100ms -r 100ms
@@ -236,7 +251,8 @@ DURQUE_BENCH_USERS=2 DURQUE_BENCH_RAMP_SECONDS=1 scripts/benchmark gatling
 
 `compare` runs each trial in a fresh JVM and native PostgreSQL cluster, rotating execution order. It uses one producer, a 20-connection pool, up to 16 outstanding workflows, and 1,000 warmups per trial. Every stage appends its index to the previous result in Java. Throughput includes submission and drain. Latency runs from before submission until a separate session observes terminal state, including the observer's 250 µs polling delay and query time. The driver checks PostgreSQL durability settings and validates committed results and step counts before printing timings.
 
-- `durque`: two embedded pools, eight execution slots each, eight tenants, full run history.
+- `durque`: one scheduled DAG node per stage, two embedded pools, eight execution slots each, eight tenants, full run history.
+- `durque-local`: the same pools, tenants and Java operations under one lease. The driver checks intermediate checkpoint receipts against history and verifies the final output. Included by default in the three-stage comparison.
 - `dbos` and `dbos-queue`: DBOS Java 1.4.0 `startWorkflow` with a durable `runStep` per stage, either direct or through a registered queue with a 1 ms polling interval.
 - `raw`: a logged PostgreSQL queue with `FOR UPDATE SKIP LOCKED`, 16 consumers and one commit per stage. It holds the row lock while running Java and keeps only the latest output. This measures the cost of orchestration, not equivalent recovery or scheduling guarantees.
 

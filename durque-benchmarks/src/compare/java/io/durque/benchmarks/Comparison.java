@@ -60,7 +60,8 @@ public final class Comparison {
 
     private static Contender open(String name, HikariDataSource db, int steps) throws Exception {
         return switch (name) {
-            case "durque" -> new DurqueContender(db, steps, WINDOW);
+            case "durque", "durque-local" ->
+                    new DurqueContender(db, steps, WINDOW, name.equals("durque-local"));
             case "dbos", "dbos-queue" ->
                     new DbosContender(db, steps, WINDOW, name.equals("dbos-queue"));
             case "raw" -> new RawQueueContender(db, steps, WINDOW);

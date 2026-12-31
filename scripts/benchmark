@@ -20,7 +20,10 @@ case "${1:-}" in
                 exit 2
             fi
             engines=("${@:4}")
-            if (( ${#engines[@]} == 0 )); then engines=(durque dbos dbos-queue raw); fi
+            if (( ${#engines[@]} == 0 )); then
+                engines=(durque dbos dbos-queue raw)
+                if [[ $steps == 3 ]]; then engines+=(durque-local); fi
+            fi
             for ((trial=0; trial<trials; trial++)); do
                 for ((i=0; i<${#engines[@]}; i++)); do
                     # Rotate first place and give each trial a fresh JVM and logged cluster.
@@ -82,6 +85,7 @@ cat >&2 <<'USAGE'
 Usage: scripts/benchmark engine [idle] [runs] | history [revisions] | jmh [JMH options] | gatling
        scripts/benchmark compare [runs [steps [trials [engines...]]]]
   scripts/benchmark compare 2000 1 3 durque dbos dbos-queue raw
+  scripts/benchmark compare 2000 3 4 durque durque-local dbos dbos-queue
   scripts/benchmark history 50000
   scripts/benchmark engine 500  # two workers, eight tenants, disposable PostgreSQL
   scripts/benchmark engine idle 20  # single worker, 25 ms between a commit and the next submission
